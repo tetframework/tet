@@ -44,7 +44,10 @@ class SnippetAccess:
 
         lcls = {}
         glbls = inspect.stack()[1][0].f_globals
-        exec(content, glbls, lcls)
+        # Running the developer's own snippet files (from the tet.snippets
+        # setting) inside pshell, which already runs arbitrary code, is the
+        # point of this helper.
+        exec(content, glbls, lcls)  # nosec B102
         return lcls["run"](*args, **kwargs)
 
     def __repr__(self):
