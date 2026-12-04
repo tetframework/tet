@@ -11,35 +11,51 @@ Features
 - Automatic session lifecycle tied to request
 - Transaction management with automatic commit/rollback
 - Alembic-friendly naming conventions for constraints
+  (``DEFAULT_NAMING_CONVENTION``)
 - Dependency injection of sessions via pyramid_di
 
 Example
 -------
 
-Basic setup::
+The declarative base, with the Alembic-friendly constraint names::
+
+    from sqlalchemy import MetaData
+    from sqlalchemy.orm import DeclarativeBase
+    from tet.sqlalchemy.simple import DEFAULT_NAMING_CONVENTION
+
+    class Base(DeclarativeBase):
+        metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
+
+Setup. Import every model before ``setup_sqlalchemy()``; the database URL
+comes from the environment, not from an ``.ini`` file::
+
+    import os
 
     from tet.config import application_factory
-    from tet.sqlalchemy.simple import declarative_base
-
-    Base = declarative_base()
 
     @application_factory(included_features=["services"])
     def main(config):
         config.include("tet.sqlalchemy.simple")
+        config.add_settings({"sqlalchemy.url": os.environ["DATABASE_URL"]})
         config.setup_sqlalchemy()
+        config.scan_services("myapp.services")
         config.scan()
 
-Accessing the session in views::
+Using the session in a service; views call the service::
 
-    from pyramid.view import view_config
+    from sqlalchemy import select
     from sqlalchemy.orm import Session
+    from tet.services import RequestScopedBaseService, autowired, service
 
-    @view_config(route_name="users", renderer="json")
-    def list_users(request):
-        session = request.find_service(Session)
-        return [u.to_dict() for u in session.query(User).all()]
+    @service()
+    class ParrotService(RequestScopedBaseService):
+        db_session = autowired(Session)
+
+        def list_alive(self):
+            return self.db_session.scalars(select(Parrot).where(Parrot.alive)).all()
 """
 
+import warnings
 from typing import Any, Optional
 
 from pyramid.config import Configurator
@@ -62,12 +78,24 @@ _NOT_SET = object()
 
 def declarative_base(*, metadata=_NOT_SET, naming_convention=_NOT_SET) -> Any:
     """
-    Create a declarative base, using the given naming convention, defaulting
-    to the DEFAULT_NAMING_CONVENTION of this module
+    Create a legacy declarative base, using the given naming convention,
+    defaulting to the DEFAULT_NAMING_CONVENTION of this module.
+
+    .. deprecated:: 0.6
+        Subclass :class:`sqlalchemy.orm.DeclarativeBase` instead, with
+        ``metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)``.
 
     :return: the newly created declarative_base
     """
-    from sqlalchemy.ext.declarative import declarative_base
+    warnings.warn(
+        "tet.sqlalchemy.simple.declarative_base() is deprecated; subclass "
+        "sqlalchemy.orm.DeclarativeBase with "
+        "metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+
+    from sqlalchemy.orm import declarative_base
     from sqlalchemy.schema import MetaData
 
     if naming_convention is _NOT_SET:

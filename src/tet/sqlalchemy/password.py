@@ -1,29 +1,28 @@
 """
 Password hashing mixin for SQLAlchemy user models.
 
-This module provides a mixin class that adds secure password handling
-to SQLAlchemy models using bcrypt hashing.
+This module provides a mixin class that adds password handling to
+SQLAlchemy models. Passwords are hashed with :func:`tet.util.crypt.crypt`
+(passlib ``sha256_crypt``).
 
 Example
 -------
 
 Creating a user model with password support::
 
-    from sqlalchemy import Column, Integer, String
-    from sqlalchemy.ext.declarative import declarative_base
+    from sqlalchemy import String
+    from sqlalchemy.orm import Mapped, mapped_column
     from tet.sqlalchemy.password import UserPasswordMixin
 
-    Base = declarative_base()
+    class UserAccount(UserPasswordMixin, Base):
+        __tablename__ = "user_account"  # "user" is reserved in PostgreSQL
 
-    class User(UserPasswordMixin, Base):
-        __tablename__ = "users"
-
-        id = Column(Integer, primary_key=True)
-        username = Column(String(100), unique=True, nullable=False)
+        id: Mapped[int] = mapped_column(primary_key=True)
+        username: Mapped[str] = mapped_column(String(100), unique=True)
 
 Using the password property::
 
-    user = User(username="john")
+    user = UserAccount(username="john")
     user.password = "secret123"  # Automatically hashed
 
     # Later, validate password
@@ -31,9 +30,10 @@ Using the password property::
         print("Password correct!")
 """
 
-import sqlalchemy as sa
-from sqlalchemy import orm as orm
-from sqlalchemy.ext import declarative
+from typing import Optional
+
+from sqlalchemy import Unicode
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, synonym
 
 from ..util.crypt import crypt, verify
 
@@ -46,7 +46,7 @@ class UserPasswordMixin:
     and a :meth:`validate_password` method for verification.
     """
 
-    _password = sa.Column("password", sa.Unicode, nullable=True)
+    _password: Mapped[Optional[str]] = mapped_column("password", Unicode, nullable=True)
 
     def _set_password(self, password):
         self._password = crypt(password)
@@ -67,9 +67,9 @@ class UserPasswordMixin:
 
         return verify(password, self._password)
 
-    @declarative.declared_attr
+    @declared_attr
     def password(cls):
         """Password property that hashes on set and returns hash on get."""
-        return orm.synonym(
+        return synonym(
             "_password", descriptor=property(cls._get_password, cls._set_password)
         )
