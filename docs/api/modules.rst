@@ -38,6 +38,7 @@ API Reference
    tet.util
    tet.util.base64
    tet.util.collections
+   tet.util.clock
    tet.util.crypt
    tet.util.export
    tet.util.json

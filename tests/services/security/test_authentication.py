@@ -1,6 +1,6 @@
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from unittest.mock import patch, MagicMock
 
 import jwt as pyjwt
@@ -24,6 +24,7 @@ from tests.models.accounts import MultiFactorAuthenticationMethod, Token, User
 from tests.services.constants import LOGIN_ENDPOINT, ACCESS_TOKEN_HEADER_NAME, HOME_ROUTE
 from tests.services.utils.authentication import get_cookie
 from tet.security.auth import TetAuthService
+from tet.util.clock import utc_now
 from tet.security.config import MultiFactorAuthMethodType, PasswordChangeData, TOTPData
 from tet.security.mfa import TetMultiFactorAuthenticationService
 from tet.security.tokens import TetTokenService
@@ -232,8 +233,8 @@ def test_verify_jwt_returns_none_for_expired_token(token_service, pyramid_reques
     secret = pyramid_request.registry.settings["tet.security.authentication.secret"]
     expired_payload = {
         "user_id": 1,
-        "exp": datetime.now(timezone.utc) - timedelta(hours=1),
-        "iat": datetime.now(timezone.utc) - timedelta(hours=2),
+        "exp": utc_now() - timedelta(hours=1),
+        "iat": utc_now() - timedelta(hours=2),
     }
     expired_token = pyjwt.encode(expired_payload, secret, algorithm="HS256")
     result = token_service.verify_jwt(expired_token)
@@ -244,8 +245,8 @@ def test_verify_jwt_returns_none_for_invalid_signature(token_service):
     """JWT signed with wrong key should return None, not raise."""
     wrong_payload = {
         "user_id": 1,
-        "exp": datetime.now(timezone.utc) + timedelta(hours=1),
-        "iat": datetime.now(timezone.utc),
+        "exp": utc_now() + timedelta(hours=1),
+        "iat": utc_now(),
     }
     bad_token = pyjwt.encode(
         wrong_payload, "wrong-secret-key-at-least-32-bytes!", algorithm="HS256"
@@ -1756,7 +1757,7 @@ def test_generate_mfa_totp_http_exception(
 
 def test_retrieve_and_validate_token_expired(token_service, db_session):
     """Expired token should raise ValueError."""
-    expired_time = datetime.now(timezone.utc) - timedelta(hours=1)
+    expired_time = utc_now() - timedelta(hours=1)
     token = token_service.create_long_term_token(
         user_id=1,
         project_prefix="tet",
@@ -1976,7 +1977,7 @@ def test_rate_limit_cleanup(pyramid_request, db_session):
 
     engine = db_session.get_bind()
     table = RateLimitAttempt.__table__
-    old_time = datetime.now(timezone.utc) - timedelta(hours=2)
+    old_time = utc_now() - timedelta(hours=2)
     with engine.begin() as conn:
         conn.execute(table.insert().values(key="old_key", attempted_at=old_time))
 
@@ -1990,8 +1991,8 @@ def test_rate_limit_cleanup(pyramid_request, db_session):
 def test_cleanup_expired_tokens(token_service, db_session):
     """cleanup_expired_tokens should delete expired tokens and leave valid ones."""
     user = create_user(db_session)
-    expired_time = datetime.now(timezone.utc) - timedelta(hours=1)
-    valid_time = datetime.now(timezone.utc) + timedelta(hours=12)
+    expired_time = utc_now() - timedelta(hours=1)
+    valid_time = utc_now() + timedelta(hours=12)
 
     token_service.create_long_term_token(
         user_id=user.id, project_prefix="tet", expire_timestamp=expired_time

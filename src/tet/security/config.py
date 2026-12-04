@@ -71,8 +71,8 @@ class JWTRegisteredClaims:
                 iss="my-auth-service",
                 sub="user123",
                 aud="my-api.example.com",
-                exp=datetime.now(UTC) + timedelta(hours=1),
-                iat=datetime.now(UTC),
+                exp=utc_now() + timedelta(hours=1),
+                iat=utc_now(),
                 jti="unique-token-id-456"
             )
 

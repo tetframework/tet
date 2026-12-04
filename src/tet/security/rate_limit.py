@@ -1,14 +1,14 @@
 import logging
 import typing as tp
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from pyramid.request import Request
 
 from tet.services import RequestScopedBaseService, autowired
-from tet.security.config import UTC
+from tet.util.clock import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class TetRateLimitService(RequestScopedBaseService):
 
         table = self.rate_limit_model.__table__
         engine = self.session.get_bind()
-        now = datetime.now(UTC)
+        now = utc_now()
         cutoff = now - timedelta(seconds=window_seconds)
 
         with engine.begin() as conn:
@@ -61,7 +61,7 @@ class TetRateLimitService(RequestScopedBaseService):
             return 0
 
         table = self.rate_limit_model.__table__
-        cutoff = datetime.now(UTC) - timedelta(seconds=older_than_seconds)
+        cutoff = utc_now() - timedelta(seconds=older_than_seconds)
         engine = self.session.get_bind()
         with engine.begin() as conn:
             result = conn.execute(

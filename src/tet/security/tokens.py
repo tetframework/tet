@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import delete, select
 
 from tet.services import RequestScopedBaseService, autowired
-from tet.security.config import JWTRegisteredClaims, UTC, TOKEN_ID_BYTE_LENGTH
+from tet.security.config import JWTRegisteredClaims, TOKEN_ID_BYTE_LENGTH
+from tet.util.clock import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -53,16 +54,14 @@ class TetTokenService(RequestScopedBaseService):
             The plaintext long-term token with the project-specific prefix.
         """
         if not expire_timestamp:
-            expire_timestamp = datetime.now(UTC) + timedelta(
-                minutes=self.long_term_token_expiration_mins
-            )
+            expire_timestamp = utc_now() + timedelta(minutes=self.long_term_token_expiration_mins)
 
         secret = secrets.token_bytes(32)
         hashed_secret = hashlib.sha256(secret).digest()
 
         stored_token = self.long_term_token_model(
             secret_hash=hashed_secret.hex(),
-            created_at=datetime.now(UTC),
+            created_at=utc_now(),
             expires_at=expire_timestamp,
         )
         setattr(stored_token, self.user_id_column, user_id)
@@ -113,7 +112,7 @@ class TetTokenService(RequestScopedBaseService):
         ):
             raise ValueError("Invalid token")
 
-        if token_from_db.expires_at and token_from_db.expires_at < datetime.now(UTC):
+        if token_from_db.expires_at and token_from_db.expires_at < utc_now():
             raise ValueError("Token expired")
 
         return token_from_db
@@ -132,7 +131,7 @@ class TetTokenService(RequestScopedBaseService):
 
         payload = dataclasses.replace(self.jwt_claims)
         payload.user_id = user_id
-        payload.iat = datetime.now(UTC)
+        payload.iat = utc_now()
         payload.exp = payload.iat + timedelta(minutes=self.jwt_expiration_mins)
         return jwt.encode(
             payload.to_dict(),
@@ -187,7 +186,7 @@ class TetTokenService(RequestScopedBaseService):
     def cleanup_expired_tokens(self) -> int:
         """Delete all expired long-term tokens. Returns the number deleted."""
         stmt = delete(self.long_term_token_model).where(
-            self.long_term_token_model.expires_at < datetime.now(UTC)
+            self.long_term_token_model.expires_at < utc_now()
         )
         result = self.db_session.execute(stmt)
         self.db_session.flush()

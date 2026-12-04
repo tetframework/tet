@@ -4,7 +4,8 @@ from sqlalchemy import BigInteger, DateTime, Enum, ForeignKey
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column
 
-from tet.security.config import MultiFactorAuthMethodType, UTC
+from tet.security.config import MultiFactorAuthMethodType
+from tet.util.clock import utc_now
 
 
 class MultiFactorAuthenticationMethodMixin:
@@ -30,13 +31,11 @@ class MultiFactorAuthenticationMethodMixin:
     data: Mapped[dict] = mapped_column(JSONB, default=dict)
     is_active: Mapped[bool] = mapped_column(default=False)
     verified: Mapped[bool] = mapped_column(default=False)
-    created_at: Mapped[datetime | None] = mapped_column(
-        DateTime(True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(True), default=utc_now)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(True))
 
     def mark_used(self):
-        self.last_used_at = datetime.now(UTC)
+        self.last_used_at = utc_now()
 
 
 class TOTPReplayStateMixin:
@@ -90,9 +89,7 @@ class RateLimitAttemptMixin:
     __tablename__ = "rate_limit_attempt"
     id: Mapped[int] = mapped_column(primary_key=True)
     key: Mapped[str] = mapped_column(index=True)
-    attempted_at: Mapped[datetime] = mapped_column(
-        DateTime(True), default=lambda: datetime.now(UTC)
-    )
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(True), default=utc_now)
 
 
 class TokenMixin:
@@ -114,7 +111,5 @@ class TokenMixin:
     __tablename__ = "tokens"
     id: Mapped[int] = mapped_column(primary_key=True)
     secret_hash: Mapped[str] = mapped_column()
-    created_at: Mapped[datetime | None] = mapped_column(
-        DateTime(True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(True), default=utc_now)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(True))
