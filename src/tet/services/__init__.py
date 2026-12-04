@@ -10,27 +10,32 @@ The DI primitives (:func:`service`, :class:`RequestScopedBaseService`,
 them from a single, stable location -- ``tet.services`` -- rather than
 reaching into ``pyramid_di`` directly.
 
+Business logic lives in services; views stay thin and call them.
+
 Example
 -------
 
-Defining a service::
+Defining services::
 
-    from tet.services import service, RequestScopedBaseService, autowired
+    from sqlalchemy.orm import Session
+    from tet.services import RequestScopedBaseService, autowired, service
 
     @service()
-    class UserService(RequestScopedBaseService):
-        def get_user(self, user_id):
-            return self.request.dbsession.query(User).get(user_id)
+    class UserAccountService(RequestScopedBaseService):
+        db_session = autowired(Session)
+
+        def get(self, user_id):
+            return self.db_session.get(UserAccount, user_id)
 
     @service()
     class OrderService(RequestScopedBaseService):
-        user_service = autowired(UserService)
+        users = autowired(UserAccountService)
 
         def get_user_orders(self, user_id):
-            user = self.user_service.get_user(user_id)
-            return user.orders
+            return self.users.get(user_id).orders
 
-Setup and scanning services::
+Setup and scanning services. ``config.scan()`` registers views only;
+services need ``config.scan_services()``::
 
     from tet.config import application_factory
 
@@ -39,31 +44,24 @@ Setup and scanning services::
         config.scan_services("myapp.services")
         config.scan()
 
-Using services in class-based views::
+Using services in views::
 
-    from pyramid.view import view_config
     from tet.services import autowired
-    from myapp.services import UserService
+    from tet.view import ServiceViews, view_config
 
-    class UserViews:
-        user_service = autowired(UserService)
+    from myapp.services import UserAccountService
 
-        def __init__(self, request):
-            self.request = request
+    class UserAccountViews(ServiceViews):
+        users = autowired(UserAccountService)
 
-        @view_config(route_name="user", renderer="json")
-        def get_user(self):
-            return self.user_service.get_user(self.request.matchdict["id"])
+        # route pattern: /user-account/{id:[0-9]+}
+        @view_config(route_name="user_account", renderer="json")
+        def show(self):
+            user = self.users.get(int(self.request.matchdict["id"]))
+            return {"username": user.username}
 
-Using services in function-based views::
-
-    from pyramid.view import view_config
-    from myapp.services import UserService
-
-    @view_config(route_name="user", renderer="json")
-    def get_user(request):
-        user_service = request.find_service(UserService)
-        return user_service.get_user(request.matchdict["id"])
+Where ``autowired()`` is not available, such as in root factories and
+scripts, look the service up with ``request.find_service(UserAccountService)``.
 """
 
 from pyramid.config import Configurator

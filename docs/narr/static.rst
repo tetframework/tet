@@ -175,11 +175,15 @@ renderer:
 
 .. code-block:: python
 
-    @view_config(renderer="myapp:templates/index.tk")
-    def index(request):
-        return {
-            "stylesheet_url": request.static_url("myapp:static/style.css"),
-        }
+    from tet.view import ServiceViews, view_config
+
+
+    class IndexViews(ServiceViews):
+        @view_config(route_name="index", renderer="myapp:templates/index.tk")
+        def index(self):
+            return {
+                "stylesheet_url": self.request.static_url("myapp:static/style.css"),
+            }
 
 .. note::
 

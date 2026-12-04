@@ -9,8 +9,8 @@ Features
 --------
 
 - Automatic serialization of :class:`datetime.datetime` and :class:`datetime.date`
-  to ISO 8601 format
-- SQLAlchemy keyed tuple support (when SQLAlchemy is installed)
+  to ISO 8601 format, and :class:`uuid.UUID` to its canonical string form
+- SQLAlchemy result rows (:class:`sqlalchemy.engine.Row`) serialized as objects
 - Extensible via custom type adapters
 
 Example
@@ -23,7 +23,7 @@ Adding a custom adapter for a model class::
     @application_factory(included_features=["renderers.json"])
     def main(config):
         config.add_json_adapter(
-            for_=MyModel,
+            for_=Parrot,
             adapter=lambda obj, request: {"id": obj.id, "name": obj.name},
         )
         config.scan()
@@ -41,6 +41,7 @@ Using a custom JSON renderer factory::
 """
 
 import datetime
+import uuid
 from typing import Any, Callable, Dict
 
 from pyramid.config import Configurator
@@ -93,8 +94,10 @@ def construct_default_renderer(
     Construct a JSON renderer with default type adapters.
 
     Adds adapters for:
+
     - ``datetime.datetime`` and ``datetime.date`` (ISO 8601 format)
-    - SQLAlchemy ``AbstractKeyedTuple`` (converted to dict)
+    - ``uuid.UUID`` (canonical string form)
+    - SQLAlchemy ``Row`` (converted to a dict)
 
     :param renderer_factory: Factory callable for creating the renderer
     :param renderer_args: Additional arguments passed to the factory
@@ -102,16 +105,12 @@ def construct_default_renderer(
     """
     json_renderer = renderer_factory(**renderer_args)
 
-    try:
-        from sqlalchemy.util._collections import AbstractKeyedTuple
+    from sqlalchemy.engine import Row
 
-        json_renderer.add_adapter(AbstractKeyedTuple, lambda o, req: o._asdict())
-        del AbstractKeyedTuple
-    except ImportError:
-        pass
-
+    json_renderer.add_adapter(Row, lambda row, req: row._asdict())
     json_renderer.add_adapter(datetime.datetime, lambda d, req: d.isoformat())
     json_renderer.add_adapter(datetime.date, lambda d, req: d.isoformat())
+    json_renderer.add_adapter(uuid.UUID, lambda u, req: str(u))
     return json_renderer
 
 

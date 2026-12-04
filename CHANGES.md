@@ -1,6 +1,33 @@
 # Changes
 
 
+Unreleased
+
+    * The default JSON renderer serializes SQLAlchemy ``Row`` objects (the old
+      ``AbstractKeyedTuple`` adapter never loaded on SQLAlchemy 1.4 or later)
+      and ``uuid.UUID``.
+    * Requires SQLAlchemy 2.0. ``UserPasswordMixin`` uses ``mapped_column()``.
+      ``tet.sqlalchemy.simple.declarative_base()`` is deprecated: subclass
+      ``sqlalchemy.orm.DeclarativeBase`` with ``DEFAULT_NAMING_CONVENTION``.
+    * New ``sqlalchemy`` extra installs ``pyramid_tm`` and ``zope.sqlalchemy``,
+      which ``tet.sqlalchemy.simple`` needs: ``uv add "tet[sqlalchemy]"``.
+    * ``tet.util.crypt.crypt()`` uses passlib's ``hash()`` instead of the
+      deprecated ``encrypt()``; requires passlib 1.7.
+    * Docs and docstrings: thin ``ServiceViews`` classes calling services,
+      imports from ``tet.view`` and ``tet.services``, SQLAlchemy 2.0 models with
+      singular table names, PostgreSQL only, configuration from the environment.
+    * Docs fixes: removed settings Tet never read (``session.*``, ``csrf.secret``,
+      ``auth.*``) and the nonexistent ``pyramid_session`` include; apps using
+      ``security.csrf`` now register a session factory; Tonnikala template names
+      are ``package:path`` specs (a bare path is not resolved relative to the
+      view's package); the tutorials install ``tonnikala`` and
+      ``tet[sqlalchemy]`` where they need them.
+    * Development: dependencies are locked in ``uv.lock`` with a two-week
+      cooldown; CI, releases and Read the Docs install from it. GitHub Actions
+      and pre-commit hooks are pinned to commit SHAs. CI also runs on Python
+      3.15. ``CLAUDE.md`` is replaced by short ``AGENTS.md`` files.
+
+
 2026-06-17  Antti Haapala  <antti.haapala@anttipatterns.com>
 
     * 0.6a2: Add ``tet.security`` module with JWT-based authentication,

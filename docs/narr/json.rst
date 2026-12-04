@@ -82,30 +82,55 @@ Tet provides an enhanced JSON renderer that automatically handles common Python 
 Built-in Type Adapters
 ----------------------
 
-The enhanced renderer includes adapters for:
+The enhanced renderer includes adapters for ``datetime.datetime``,
+``datetime.date``, ``uuid.UUID`` and SQLAlchemy ``Row`` objects.
 
-**SQLAlchemy NamedTuple Results**
-  Automatically converts SQLAlchemy ``AbstractKeyedTuple`` objects to dictionaries:
+**SQLAlchemy Result Rows**
+  Each :class:`sqlalchemy.engine.Row` is serialized as an object keyed by
+  column label, so rows from a column query can be returned as they are:
 
 .. code-block:: python
 
-    # Query result will be automatically serializable
-    result = session.query(User.name, User.email).first()
-    # The tuple can be directly returned from a view
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from tet.services import RequestScopedBaseService, autowired, service
+
+
+    @service()
+    class ParrotService(RequestScopedBaseService):
+        db_session = autowired(Session)
+
+        def names_and_species(self):
+            # Each row renders as {"name": ..., "species": ...}
+            return self.db_session.execute(select(Parrot.name, Parrot.species)).all()
+
+ORM model instances (``Parrot`` objects) are not serialized automatically:
+register an adapter for the model (see `Custom JSON Adapters`_) or build the
+dictionaries in the service.
 
 **Datetime Objects**
   Automatic ISO format serialization for dates and datetimes:
 
 .. code-block:: python
 
-    from datetime import datetime, date
+    from datetime import date, datetime, timezone
 
-    data = {"created": datetime.now(), "birthday": date(1990, 1, 1)}
+    data = {"created": datetime.now(timezone.utc), "birthday": date(1990, 1, 1)}
     # Will serialize as:
     # {
-    #     'created': '2024-01-15T10:30:00',
+    #     'created': '2024-01-15T10:30:00+00:00',
     #     'birthday': '1990-01-01'
     # }
+
+**UUIDs**
+  ``uuid.UUID`` values serialize as their canonical string form:
+
+.. code-block:: python
+
+    import uuid
+
+    data = {"id": uuid.uuid7()}  # uuid7() needs Python 3.14+
+    # Will serialize as {'id': '019a2f6e-8b1c-7d2e-9f3a-4b5c6d7e8f90'}
 
 Using the Enhanced Renderer
 ---------------------------
@@ -114,7 +139,7 @@ Enable the enhanced JSON renderer in your application:
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     def main():
@@ -139,7 +164,8 @@ Use the ``add_json_adapter`` directive to register custom type adapters:
 .. code-block:: python
 
     from decimal import Decimal
-    from pyramid.config import Configurator
+
+    from tet.config import Configurator
 
 
     def decimal_adapter(obj, request):
@@ -163,6 +189,7 @@ You can register multiple JSON renderers with different names:
 .. code-block:: python
 
     from pyramid.renderers import JSON
+    from tet.config import Configurator
 
 
     def main():
@@ -171,75 +198,93 @@ You can register multiple JSON renderers with different names:
 
             # Create a custom renderer for API responses
             api_renderer = JSON()
-            api_renderer.add_adapter(MyModel, lambda obj, req: obj.to_dict())
+            api_renderer.add_adapter(
+                Parrot, lambda obj, req: {"id": obj.id, "name": obj.name}
+            )
 
             config.add_json_renderer(renderer=api_renderer, name="api_json")
 
             return config.make_wsgi_app()
 
-Then use it in your views:
+Then use it in your views. The view stays thin: the query lives in a
+service.
 
 .. code-block:: python
 
-    @view_config(route_name="api_endpoint", renderer="api_json")
-    def api_view(request):
-        return {"data": MyModel.query.all()}
+    from tet.services import autowired
+    from tet.view import ServiceViews, view_config
+
+
+    class ParrotApiViews(ServiceViews):
+        parrots = autowired(ParrotService)
+
+        @view_config(route_name="api_endpoint", renderer="api_json")
+        def list_parrots(self):
+            return {"data": self.parrots.list_alive()}
 
 JSON in Views
 =============
 
-Using JSON renderers in your Pyramid views is straightforward.
+Using JSON renderers in your view classes is straightforward. The examples
+below are methods of a ``ServiceViews`` class like the one above, with the
+``ParrotService`` injected as ``self.parrots``.
 
 Basic JSON Response
 -------------------
 
 .. code-block:: python
 
-    @view_config(route_name="api", renderer="json")
-    def api_view(request):
-        return {
-            "status": "success",
-            "data": get_some_data(),
-            "timestamp": datetime.now(),  # Automatically converted
-        }
+    from datetime import datetime, timezone
+
+    from tet.services import autowired
+    from tet.view import ServiceViews, view_config
+
+
+    class ApiViews(ServiceViews):
+        parrots = autowired(ParrotService)
+
+        @view_config(route_name="api", renderer="json")
+        def status(self):
+            return {
+                "status": "success",
+                "data": self.parrots.names_and_species(),
+                "timestamp": datetime.now(timezone.utc),  # Automatically converted
+            }
 
 Handling JSON Input
 -------------------
 
-For processing JSON request bodies:
+Read a JSON request body from ``self.request.json_body``. Add a method to
+``ApiViews``:
 
 .. code-block:: python
 
     @view_config(route_name="api_post", request_method="POST", renderer="json")
-    def api_post_view(request):
-        try:
-            json_data = request.json_body
-        except ValueError:
-            return {"error": "Invalid JSON"}
-
-        # Process the JSON data
-        result = process_data(json_data)
-
-        return {"result": result}
+    def create(self):
+        # The service validates and stores the data
+        parrot = self.parrots.create(self.request.json_body)
+        return {"id": parrot.id}
 
 Error Handling
 --------------
 
-Handle JSON-related errors gracefully:
+``json_body`` raises ``ValueError`` when the body is not valid JSON. Turn that
+into a 400 response:
 
 .. code-block:: python
 
     from pyramid.httpexceptions import HTTPBadRequest
 
 
-    @view_config(route_name="api", renderer="json")
-    def api_view(request):
+    @view_config(route_name="api_post", request_method="POST", renderer="json")
+    def create(self):
         try:
-            data = request.json_body
+            data = self.request.json_body
         except ValueError as e:
             raise HTTPBadRequest(json_body={"error": "Invalid JSON: " + str(e)})
 
-        return process_data(data)
+        parrot = self.parrots.create(data)
+        return {"id": parrot.id}
 
 Performance Considerations
 ==========================
@@ -251,27 +296,30 @@ Performance Considerations
 
     from functools import lru_cache
 
+    from tet.view import ServiceViews, view_config
+
 
     @lru_cache(maxsize=100)
     def get_cached_data():
         return expensive_data_operation()
 
 
-    @view_config(route_name="api", renderer="json")
-    def api_view(request):
-        return {"data": get_cached_data()}
+    class StatisticsViews(ServiceViews):
+        @view_config(route_name="statistics", renderer="json")
+        def statistics(self):
+            return {"data": get_cached_data()}
 
 **Large Data Sets**
-  For large data sets, consider pagination or streaming:
+  For large data sets, consider pagination or streaming. In ``ApiViews``:
 
 .. code-block:: python
 
-    @view_config(route_name="api", renderer="json")
-    def api_view(request):
-        page = int(request.params.get("page", 1))
-        limit = int(request.params.get("limit", 20))
+    @view_config(route_name="parrot_list", renderer="json")
+    def list_page(self):
+        page = int(self.request.params.get("page", 1))
+        limit = int(self.request.params.get("limit", 20))
 
-        data = get_paginated_data(page=page, limit=limit)
+        data = self.parrots.page(page=page, limit=limit)
 
         return {"data": data, "page": page, "limit": limit, "has_more": len(data) == limit}
 

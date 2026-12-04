@@ -1,29 +1,28 @@
 """
 Password hashing mixin for SQLAlchemy user models.
 
-This module provides a mixin class that adds secure password handling
-to SQLAlchemy models using bcrypt hashing.
+This module provides a mixin class that adds password handling to
+SQLAlchemy models. Passwords are hashed with :func:`tet.util.crypt.crypt`
+(passlib ``sha256_crypt``).
 
 Example
 -------
 
 Creating a user model with password support::
 
-    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+    from sqlalchemy import String
+    from sqlalchemy.orm import Mapped, mapped_column
     from tet.sqlalchemy.password import UserPasswordMixin
 
-    class Base(DeclarativeBase):
-        pass
-
-    class User(UserPasswordMixin, Base):
-        __tablename__ = "users"
+    class UserAccount(UserPasswordMixin, Base):
+        __tablename__ = "user_account"  # "user" is reserved in PostgreSQL
 
         id: Mapped[int] = mapped_column(primary_key=True)
-        username: Mapped[str] = mapped_column(unique=True)
+        username: Mapped[str] = mapped_column(String(100), unique=True)
 
 Using the password property::
 
-    user = User(username="john")
+    user = UserAccount(username="john")
     user.password = "secret123"  # Automatically hashed
 
     # Later, validate password

@@ -21,11 +21,12 @@ Enabling i18n::
 
 Using translations in views::
 
-    from pyramid.view import view_config
+    from tet.view import ServiceViews, view_config
 
-    @view_config(route_name="hello", renderer="json")
-    def hello(request):
-        return {"message": request.translate("Hello, World!")}
+    class HelloViews(ServiceViews):
+        @view_config(route_name="hello", renderer="json")
+        def hello(self):
+            return {"message": self.request.translate("Hello, World!")}
 
 In Tonnikala templates::
 

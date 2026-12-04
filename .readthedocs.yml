@@ -14,12 +14,13 @@ build:
 sphinx:
   configuration: docs/conf.py
 
-# Install the project and documentation dependencies
+# Install the project and the "docs" dependency group from uv.lock
 python:
   install:
-    - method: pip
-      path: .
-    - requirements: docs/requirements.txt
+    - method: uv
+      command: sync
+      groups:
+        - docs
 
 # Build PDF in addition to HTML
 formats:

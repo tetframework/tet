@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.8"
-# dependencies = ["ruff==0.4.4"]
+# dependencies = ["ruff==0.9.3"]
 # ///
 """Format the Python ``code-block`` examples embedded in reStructuredText docs.
 

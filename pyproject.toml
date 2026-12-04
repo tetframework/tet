@@ -32,19 +32,23 @@ classifiers = [
 ]
 dependencies = [
     "pyramid>=1.9",
-    "passlib",
-    "sqlalchemy",
+    "passlib>=1.7",
+    "sqlalchemy>=2.0",
     "pyramid_di",
 ]
 
 [project.optional-dependencies]
+# Transaction management for tet.sqlalchemy.simple
+sqlalchemy = [
+    "pyramid_tm>=2.0",
+    "zope.sqlalchemy>=1.2",
+]
 security = [
+    "tet[sqlalchemy]",
     "pyjwt",
     "pyotp",
     "qrcode>=8.0,<9.0",
     "requests>=2.28",
-    "pyramid_tm",
-    "zope.sqlalchemy",
 ]
 dev = [
     "tet[security]",
@@ -63,6 +67,23 @@ test = [
     "webtest",
     "structlog",
     "psycopg2-binary",
+]
+
+[dependency-groups]
+docs = [
+    "sphinx",
+    "sphinx-rtd-theme",
+    "myst-parser",
+]
+
+[tool.uv]
+# Dependency cooldown: only resolve releases at least two weeks old.
+exclude-newer = "2 weeks"
+# Pin the build backend for builds uv runs (CI, release, editable installs).
+build-constraint-dependencies = [
+    "setuptools==84.2.1",
+    "wheel==0.48.0",
+    "packaging==26.3",
 ]
 
 [project.urls]
