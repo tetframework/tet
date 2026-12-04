@@ -91,6 +91,13 @@ Unreleased
       returned. It was read from a ``user_identity`` field of the request
       body, which the client could set to another user's name whenever the
       application's callback reads the identity from a different field.
+    * ``tet.security`` (not yet released): ``POST /logout`` ends the session
+      of the refresh token it is given, in the cookie or as ``refresh_token``
+      in the JSON body, and no longer needs the access token: a session could
+      not be ended once its access token had expired, and a client without
+      cookies could not log out at all. New
+      ``TetTokenService.find_token()``; ``delete_token()`` takes the stored
+      token as ``token=``.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;

@@ -191,14 +191,21 @@ class TetTokenService(RequestScopedBaseService):
         except ValueError:
             return None
 
-    def _current_token_or_none(self) -> tp.Any:
-        token = self.request.cookies.get(self.long_term_token_cookie_name)
-        if not token:
+    def find_token(self, token: tp.Any) -> tp.Any:
+        """Return the stored refresh token that *token* names, or ``None``.
+
+        ``None`` for anything that is not a valid token: nothing, something
+        that is not a string, a garbled, unknown, revoked or expired token.
+        """
+        if not token or not isinstance(token, str):
             return None
         try:
             return self.retrieve_and_validate_token(token=token, prefix=self.project_prefix)
         except ValueError:
             return None
+
+    def _current_token_or_none(self) -> tp.Any:
+        return self.find_token(self.request.cookies.get(self.long_term_token_cookie_name))
 
     @property
     def _user_id_attribute(self) -> tp.Any:
@@ -231,7 +238,15 @@ class TetTokenService(RequestScopedBaseService):
         self.db_session.flush()
         return result.rowcount
 
-    def delete_token(self, *, user: tp.Any = None) -> None:
+    def delete_token(self, *, user: tp.Any = None, token: tp.Any = None) -> None:
+        """Delete one refresh token.
+
+        Either *token*, a stored token from :meth:`find_token`, or else the
+        token of the request's cookie, provided it is *user*'s.
+        """
+        if token is not None:
+            self._delete_execution([self.long_term_token_model.id == token.id])
+            return
         current_token = self.retrieve_and_validate_token(
             token=self.request.cookies.get(self.long_term_token_cookie_name),
             prefix=self.project_prefix,

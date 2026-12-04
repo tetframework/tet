@@ -310,9 +310,13 @@ revoke) -- so in practice logging out needs both.
    token (expired, revoked, garbled) is answered with `401` and a `Set-Cookie`
    that deletes it.
 
-4. **Logout** -- `/logout` requires the access token (to identify the user) and
-   the refresh cookie; it deletes that refresh token from the database and
-   clears the cookie.
+4. **Logout** -- `/logout` takes the refresh token, from the cookie or as
+   `refresh_token` in a JSON body, deletes it from the database and clears the
+   cookie.  The refresh token is the credential here: it names the session,
+   and it is enough.  The access token is not needed, so a session can still
+   be ended after it has expired.  Without a valid refresh token the answer is
+   `401`, or `403` when the request carries a valid access token: there is a
+   user, but no session to end.
 
 5. **Password change** -- `/users/me/password` sets the new password and
    deletes the user's other refresh tokens in one step, sparing the session
