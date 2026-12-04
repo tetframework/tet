@@ -86,6 +86,11 @@ Unreleased
       serialised; the claim now carries the UUID as a string and
       ``request.authenticated_userid`` returns a ``uuid.UUID`` again when the
       token model's user column is one.
+    * ``tet.security`` (not yet released): the ``AuthnLoginSuccess`` event of a
+      login with TOTP carries the ``named_identity`` the login callback
+      returned. It was read from a ``user_identity`` field of the request
+      body, which the client could set to another user's name whenever the
+      application's callback reads the identity from a different field.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;

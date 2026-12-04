@@ -195,7 +195,15 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         user_id: tp.Any,
         totp_token: str = None,
         cookie_attributes: CookieAttributes = None,
+        named_identity: tp.Optional[str] = None,
     ) -> dict[str, tp.Any]:
+        """Check the TOTP code of a login and issue the tokens.
+
+        ``named_identity`` is the identity the login callback returned.  It is
+        what the ``AuthnLoginSuccess`` event carries; without it the event
+        carries the ``user_id``.  It is never read from the request body: the
+        body is the client's, and its field names are the application's.
+        """
         replay_protection = self.totp_replay_state_model is not None
         # When replay protection is on, lock the method row for the transaction
         # so two concurrent logins cannot both accept the same time-step.
@@ -238,7 +246,7 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         self.registry.notify(
             security_events.AuthnLoginSuccess(
                 request=self.request,
-                named_identity=self.request.json_body.get("user_identity", user_id),
+                named_identity=user_id if named_identity is None else named_identity,
             )
         )
         return {"success": is_valid, "access_token": access_token, "refresh_token": refresh_token}

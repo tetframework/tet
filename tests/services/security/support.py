@@ -193,6 +193,15 @@ def audit_events(engine: Engine) -> list[str]:
         return list(session.scalars(select(AuditEntry.event).order_by(AuditEntry.id)))
 
 
+def audit_entries(engine: Engine) -> list[tuple[str, str | None]]:
+    """Return ``(event, identity)`` of every audit row, oldest first."""
+    with Session(engine) as session:
+        rows = session.execute(
+            select(AuditEntry.event, AuditEntry.identity).order_by(AuditEntry.id)
+        )
+        return [tuple(row) for row in rows]
+
+
 def password_is(engine: Engine, account: Account, password: str) -> bool:
     with Session(engine) as session:
         return session.get(User, account.id).validate_password(password)
