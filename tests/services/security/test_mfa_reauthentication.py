@@ -2,7 +2,6 @@
 
 import secrets
 
-import pyotp
 import pytest
 
 from tests.services.security.support import (
@@ -10,6 +9,7 @@ from tests.services.security.support import (
     bearer,
     enrol_totp,
     log_in,
+    totp_code,
     totp_methods,
 )
 from tests.services.utils.urls import auth_url
@@ -39,7 +39,7 @@ def test_verify_does_not_accept_the_active_method_as_a_pending_one(
     session = log_in(app, account)
     secret = enrol_totp(app, session)
 
-    app.post_json(VERIFY, {"token": pyotp.TOTP(secret).now()}, headers=bearer(session), status=403)
+    app.post_json(VERIFY, {"token": totp_code(secret)}, headers=bearer(session), status=403)
 
     assert totp_methods(db_engine, account) == [(True, True, secret)]
 

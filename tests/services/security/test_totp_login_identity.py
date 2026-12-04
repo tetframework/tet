@@ -1,11 +1,10 @@
 """Whose name the audit record of a login with TOTP carries."""
 
-import pyotp
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tests.models.accounts import User
-from tests.services.security.support import audit_entries, enrol_totp, log_in
+from tests.services.security.support import audit_entries, enrol_totp, log_in, totp_code
 from tests.services.utils.urls import auth_url
 from tet.security.config import AuthLoginResult
 
@@ -35,7 +34,7 @@ def test_totp_login_is_recorded_under_the_identity_the_callback_returned(
         {
             "email": account.email,
             "password": account.password,
-            "totp_token": pyotp.TOTP(secret).now(),
+            "totp_token": totp_code(secret),
             "user_identity": SOMEONE_ELSE,
         },
     )

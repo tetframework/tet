@@ -6,6 +6,7 @@ what they assert is what the request's transaction left behind.
 
 import dataclasses
 import secrets
+import time
 
 import pyotp
 from pyramid.request import Request
@@ -33,6 +34,7 @@ from tet.security.events import TetAuthEvent
 PROJECT_PREFIX = "tet"
 REFRESH_COOKIE_NAME = "refresh-token"
 FAILED_ATTEMPT = "failed-attempt"
+TOTP_STEP_SECONDS = 30
 SIGNING_KEY = secrets.token_urlsafe(32)
 
 
@@ -207,14 +209,25 @@ def password_is(engine: Engine, account: Account, password: str) -> bool:
         return session.get(User, account.id).validate_password(password)
 
 
+def totp_code(secret: str) -> str:
+    """Return the current code of *secret*, one the server will still accept.
+
+    A code is valid for its 30-second step only.  In the last moments of a
+    step, wait for the next one, so that the request arrives in the step the
+    code was made in.
+    """
+    remaining = TOTP_STEP_SECONDS - time.time() % TOTP_STEP_SECONDS
+    if remaining < 2:
+        time.sleep(remaining + 0.05)
+    return pyotp.TOTP(secret).now()
+
+
 def enrol_totp(app: TestApp, login_response: TestResponse) -> str:
     """Set up and verify a TOTP method; return its secret."""
     headers = bearer(login_response)
     setup = app.post_json(auth_url("mfa", "app", "setup"), {"method_type": "totp"}, headers=headers)
     secret = setup.json["secret"]
-    app.post_json(
-        auth_url("mfa", "app", "verify"), {"token": pyotp.TOTP(secret).now()}, headers=headers
-    )
+    app.post_json(auth_url("mfa", "app", "verify"), {"token": totp_code(secret)}, headers=headers)
     return secret
 
 
