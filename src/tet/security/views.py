@@ -316,6 +316,15 @@ class AuthViews:
                 user_id = self._require_authenticated_userid()
                 payload = self.request.json_body
                 mfa_method_type = MultiFactorAuthMethodType(payload["method_type"])
+                # An access token is not enough to remove the second factor.
+                password = payload.get("password")
+                user = self.auth_service.get_current_user(user_id=user_id)
+                if (
+                    user is None
+                    or not isinstance(password, str)
+                    or not self.auth_service.verify_password(user=user, password=password)
+                ):
+                    raise HTTPForbidden(json_body={"message": "Invalid password."})
                 self.multi_factor_auth_service.disable_method(
                     user_id=user_id, method_type=mfa_method_type
                 )

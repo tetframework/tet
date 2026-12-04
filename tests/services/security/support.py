@@ -7,6 +7,7 @@ what they assert is what the request's transaction left behind.
 import dataclasses
 import secrets
 
+import pyotp
 from pyramid.request import Request
 from sqlalchemy import delete, select
 from sqlalchemy.engine import Engine
@@ -186,3 +187,27 @@ def audit_events(engine: Engine) -> list[str]:
 def password_is(engine: Engine, account: Account, password: str) -> bool:
     with Session(engine) as session:
         return session.get(User, account.id).validate_password(password)
+
+
+def enrol_totp(app: TestApp, login_response: TestResponse) -> str:
+    """Set up and verify a TOTP method; return its secret."""
+    headers = bearer(login_response)
+    setup = app.post_json(auth_url("mfa", "app", "setup"), {"method_type": "totp"}, headers=headers)
+    secret = setup.json["secret"]
+    app.post_json(
+        auth_url("mfa", "app", "verify"), {"token": pyotp.TOTP(secret).now()}, headers=headers
+    )
+    return secret
+
+
+def totp_methods(engine: Engine, account: Account) -> list[tuple[bool, bool, str | None]]:
+    """Return ``(is_active, verified, secret)`` of each of the account's TOTP methods."""
+    model = MultiFactorAuthenticationMethod
+    with Session(engine) as session:
+        methods = session.scalars(
+            select(model).where(model.user_id == account.id).order_by(model.id)
+        )
+        return [
+            (method.is_active, method.verified, (method.data or {}).get("secret"))
+            for method in methods
+        ]

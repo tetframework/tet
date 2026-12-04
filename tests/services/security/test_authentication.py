@@ -1143,7 +1143,7 @@ def test_mfa_disable_method(pyramid_test_app, capture_token, pyramid_request, cl
     # Disable TOTP
     disable_resp = pyramid_test_app.post(
         "/api/v1/auth/mfa/app/disable",
-        params=json.dumps({"method_type": "totp"}),
+        params=json.dumps({"method_type": "totp", "password": "1234@abcd"}),
         headers=auth_headers,
         content_type="application/json",
         status=200,
@@ -1564,7 +1564,7 @@ def test_disable_mfa_generic_exception(pyramid_test_app, capture_token, pyramid_
     ):
         response = pyramid_test_app.post(
             "/api/v1/auth/mfa/app/disable",
-            params=json.dumps({"method_type": "totp"}),
+            params=json.dumps({"method_type": "totp", "password": "1234@abcd"}),
             headers={ACCESS_TOKEN_HEADER_NAME: f"Bearer {access_token}"},
             content_type="application/json",
             status=403,
@@ -1662,7 +1662,7 @@ def test_disable_mfa_http_exception(pyramid_test_app, capture_token, pyramid_req
     ):
         response = pyramid_test_app.post(
             "/api/v1/auth/mfa/app/disable",
-            params=json.dumps({"method_type": "totp"}),
+            params=json.dumps({"method_type": "totp", "password": "1234@abcd"}),
             headers={ACCESS_TOKEN_HEADER_NAME: f"Bearer {access_token}"},
             content_type="application/json",
             status=403,

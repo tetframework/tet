@@ -53,6 +53,14 @@ Unreleased
       ``/logout`` deletes the cookie with the path and domain of
       ``cookie_attributes``. ``handle_totp_setup()`` raises instead of
       returning ``success: False`` after replacing the pending secret.
+    * ``tet.security`` (not yet released): an access token alone can no longer
+      replace or remove the second factor. ``POST /mfa/app/disable`` needs the
+      user's password in the payload (403 without it). ``POST /mfa/app/setup``
+      answers 409 while a TOTP method is active; it replaced the secret of the
+      active method, because ``get_method(is_active=False, verified=False)``
+      did not filter on ``False``. ``get_method()`` now filters on every value
+      but ``None``. Add ``UniqueConstraint("user_id", "method_type")`` to the
+      MFA method model, as the guide's example now does.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;
