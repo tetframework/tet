@@ -49,7 +49,7 @@ with open(pyproject_path) as f:
 
 language = "en"
 
-exclude_patterns = ["_build"]
+exclude_patterns = ["_build", "AGENTS.md", "CLAUDE.md"]
 
 pygments_style = "sphinx"
 
