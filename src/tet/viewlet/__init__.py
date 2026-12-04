@@ -45,10 +45,9 @@ In templates, use ``$literal()`` to render viewlet output::
 
 from functools import wraps
 
-from pyramid.events import BeforeRender
 from pyramid.interfaces import Attribute, IDict
 from pyramid.renderers import get_renderer
-from zope.interface import Interface, implementer
+from zope.interface import implementer
 
 
 def render_fragment(tpl, dct, system):

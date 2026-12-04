@@ -324,7 +324,6 @@ def test_retrieve_token_not_found_in_db(token_service, capture_token, pyramid_re
     """Token ID not in DB should raise ValueError."""
     # Create a valid-looking token with a non-existent ID
     import secrets
-    import hashlib
     from tet.security.config import TOKEN_ID_BYTE_LENGTH
 
     prefix = pyramid_request.registry.settings["project_prefix"]

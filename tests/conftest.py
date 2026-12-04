@@ -2,7 +2,6 @@ import json
 import logging
 import os
 import secrets
-import typing as tp
 
 import pytest
 from pyramid.request import Request

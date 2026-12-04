@@ -34,8 +34,6 @@ In Tonnikala templates::
     <p>${ngettext("1 item", "{n} items", count, mapping={"n": count})}</p>
 """
 
-import sys
-
 from pyramid.config import Configurator
 from pyramid.i18n import TranslationStringFactory, get_localizer
 from pyramid.threadlocal import get_current_request

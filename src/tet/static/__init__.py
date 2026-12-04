@@ -33,9 +33,7 @@ In templates, use the versioned URL::
     <link href="${request.static_url('myapp:static/style.css')}" rel="stylesheet">
 """
 
-import os
 import time
-from shlex import quote
 
 from pyramid.httpexceptions import (
     HTTPMovedPermanently,
