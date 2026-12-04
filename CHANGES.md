@@ -25,7 +25,14 @@ Unreleased
     * Development: dependencies are locked in ``uv.lock`` with a two-week
       cooldown; CI, releases and Read the Docs install from it. GitHub Actions
       and pre-commit hooks are pinned to commit SHAs. CI also runs on Python
-      3.15. ``CLAUDE.md`` is replaced by short ``AGENTS.md`` files.
+      3.15. Each ``CLAUDE.md`` only includes its ``AGENTS.md``.
+    * ``tet.security`` (not yet released): ``TokenMixin``'s default table is
+      ``token``, not ``tokens``; set ``__tablename__`` to keep the old name.
+      Queries use ``select()``. The ``security`` extra includes ``sqlalchemy``.
+    * New ``tet.util.clock.utc_now()`` returns the current time as an aware
+      UTC datetime; ``tet.security`` uses it for every timestamp.
+    * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;
+      ruff and pytest settings moved into ``pyproject.toml``.
 
 
 2026-06-17  Antti Haapala  <antti.haapala@anttipatterns.com>
