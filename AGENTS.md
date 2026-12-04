@@ -2,6 +2,10 @@
 
 Guidelines for human and AI contributors working on the Tet framework.
 
+Code is in `src/tet/`, tests in `tests/`, Sphinx docs in `docs/`.
+`docs/AGENTS.md` has the rules for every example in the docs and docstrings,
+`.github/AGENTS.md` those for the CI and release workflows.
+
 ## Design philosophy
 
 Tet is a **batteries-included Pyramid framework**. We add value by
@@ -24,8 +28,9 @@ duplicate mechanisms are not.
 
 ### Explicit over implicit
 
-- Services are registered explicitly via `config.include()` and
-  `config.register_service_factory()`, not auto-discovered.
+- Tet's own modules register their services explicitly in `includeme()`
+  with `config.register_service_factory()`, not by scanning. Applications
+  use `@service()` and `config.scan_services()`, as the docs teach.
 - Configuration is passed via `set_token_authentication()` or
   similar directives — not read from magic settings keys.
 - Imports come from `tet.security`, `tet.services`, etc. — not from
@@ -44,13 +49,18 @@ dependency for a single use that stdlib can handle.
 
 Minimum supported: **Python 3.10**. Use modern syntax freely:
 `int | str`, `match`/`case`, `dict[str, Any]`, `list[int]`.
-No `from __future__ import annotations`.
+No `from __future__ import annotations`. CI tests every Python version
+in `requires-python` (3.10 through 3.15); don't use syntax that 3.10
+lacks.
 
 ### Formatting and linting
 
 **ruff** for both linting and formatting (no Black). Configuration
-lives in `pyproject.toml`. Run `ruff check --fix . && ruff format .`
-before committing. Pre-commit hooks enforce this automatically.
+lives in `pyproject.toml` (line length 100). The pre-commit hooks pin
+ruff 0.9.3; run them, or `uvx ruff==0.9.3 check --fix .` and
+`uvx ruff==0.9.3 format .`, before committing.
+`tools/format_doc_examples.py` formats the docs' code examples with the
+same ruff.
 
 ### Type annotations
 
@@ -72,9 +82,11 @@ what code does, rename the variables or extract a function instead.
 
 ## Architecture patterns
 
-### Service layer (`pyramid_di`)
+### Service layer (`tet.services`)
 
-Services are the primary abstraction for business logic:
+Services are the primary abstraction for business logic. Import
+`RequestScopedBaseService`, `autowired` and `service` from
+`tet.services` (which wraps `pyramid_di`):
 
 - **Request-scoped** (`RequestScopedBaseService`) for anything that
   touches the current request, session, or database.
@@ -82,7 +94,11 @@ Services are the primary abstraction for business logic:
   singletons that live for the app's lifetime.
 - Inject dependencies with `autowired()`:
   `db_session: Session = autowired(Session)`.
-- Register in `includeme()` via `config.register_service_factory()`.
+- Tet's modules register theirs in `includeme()` via
+  `config.register_service_factory()`; applications decorate them with
+  `@service()` and call `config.scan_services()`.
+- Get the database session with `autowired(Session)` in services, or
+  `request.find_service(Session)` elsewhere; query with `select()`.
 
 ### Model mixins
 
@@ -92,6 +108,10 @@ table args. Mixins define columns and helper methods only.
 
 Examples: `TokenMixin`, `MultiFactorAuthenticationMethodMixin`,
 `UserPasswordMixin`.
+
+Mixins and examples use SQLAlchemy 2.0 typed declarative (`Mapped`,
+`mapped_column`). Table names are singular (`token`, `user_account`).
+Timestamps are timezone-aware and come from `tet.util.clock.utc_now()`.
 
 ### Configuration directives
 
@@ -156,14 +176,16 @@ cryptographic primitives.
 ### Test types
 
 - **Unit tests**: mock external dependencies, fast, no database.
-- **Integration tests**: use a real PostgreSQL database
-  (`test_tet` on localhost). Fixtures handle setup/teardown.
+- **Integration tests**: use a real PostgreSQL database, named by
+  `TET_TEST_DB_URL`. Fixtures handle setup/teardown. Never SQLite.
 - **Public API contract tests** (`test_public_api.py`): import every
   public symbol from every public module. If anything is removed or
   renamed, this test breaks. This is the API stability guarantee.
 
 ### Fixtures
 
+- `database_url` — `TET_TEST_DB_URL`; tests that need the database fail
+  clearly when it is unset.
 - `pyramid_app` — fully configured WSGI app with all security
   services registered.
 - `pyramid_request` — a request context bound to the app.
@@ -182,12 +204,24 @@ and security-sensitive logic.
 
 The package lives under `src/tet/` (PEP 621 src layout).
 `pyproject.toml` is the single source of truth for metadata,
-dependencies, and tool configuration. There is no `setup.py` or
-`setup.cfg`.
+dependencies, and tool configuration. There is no `setup.py`,
+`setup.cfg`, `ruff.toml` or `pytest.ini`.
+
+### Dependencies and the lock
+
+- Set up with `uv sync --locked --extra dev --group docs`; test with
+  `uv run --locked --extra dev pytest`.
+- Dependencies come only from `uv.lock`. Change them with `uv add` or
+  `uv lock` and commit the lock. `[tool.uv] exclude-newer` keeps
+  resolution to releases at least two weeks old.
+- Never `pip install`.
 
 ### Extras
 
-- `[security]` — JWT auth, TOTP MFA, rate limiting dependencies.
+- `[sqlalchemy]` — `pyramid_tm` and `zope.sqlalchemy`, which
+  `tet.sqlalchemy.simple` needs.
+- `[security]` — JWT auth, TOTP MFA, rate limiting dependencies
+  (includes `[sqlalchemy]`).
 - `[dev]` — everything needed to develop and test (includes
   `[security]`).
 - `[test]` — CI test dependencies (includes `[security]`).
@@ -196,7 +230,8 @@ dependencies, and tool configuration. There is no `setup.py` or
 
 Follow PEP 440. Use alpha/beta/rc suffixes for pre-releases
 (`0.6a1`, `0.6b1`, `0.6rc1`). Bump the version in `pyproject.toml`
-and add a `CHANGES.md` entry in the same commit.
+and add a `CHANGES.md` entry in the same commit. Every user-visible
+change gets a `CHANGES.md` entry.
 
 ## Git workflow
 
@@ -225,18 +260,27 @@ and add a `CHANGES.md` entry in the same commit.
 
 ### Where things live
 
-- `CLAUDE.md` — AI agent instructions (codebase overview, patterns).
 - `AGENTS.md` — this file (engineering principles).
+- `docs/AGENTS.md` — conventions for every example in the docs and
+  docstrings (docstrings in `src/tet/` become the API docs).
+- `.github/AGENTS.md` — rules for the workflows (pinning).
+- `CLAUDE.md` files — each only includes its `AGENTS.md`
+  (`@AGENTS.md`), for tools that read `CLAUDE.md`.
 - `docs/narr/` — narrative documentation (Sphinx/RST).
 - `docs/api/` — auto-generated API reference (Sphinx autodoc).
 - `docs/tutorials/` — step-by-step tutorials.
+- `docs/security_guide.md`, `docs/authentication_apis.md` — the
+  `tet.security` guide and HTTP API reference.
 - `CHANGES.md` — release changelog.
 - `SECURITY.md` — vulnerability reporting policy.
 
 ### Docs build
 
-Sphinx with `myst_parser` (Markdown support) and `sphinx_rtd_theme`.
-Build with: `python -m sphinx docs docs/_build`. The
+Sphinx with `myst_parser` (Markdown support) and `sphinx_rtd_theme`,
+installed by the `docs` dependency group.
+Build with: `uv run --locked --group docs python -m sphinx docs docs/_build`.
+Python code blocks in the `.rst` docs must compile and be formatted:
+`tests/test_doc_examples.py` and the pre-commit hooks check them. The
 `autodoc-process-signature` hook in `conf.py` handles `pyramid_di`
 `reify_attr` descriptors so they render as typed attributes instead
 of raising warnings.
