@@ -149,9 +149,16 @@ def delete_account(engine: Engine, account: Account) -> None:
         session.execute(delete(User).where(User.id == account.id))
 
 
-def log_in(app: TestApp, account: Account, *, status: int = 200, **overrides) -> TestResponse:
+def log_in(
+    app: TestApp,
+    account: Account,
+    *,
+    status: int = 200,
+    headers: dict[str, str] | None = None,
+    **overrides,
+) -> TestResponse:
     body = {"user_identity": account.email, "password": account.password, **overrides}
-    return app.post_json(auth_url("login"), body, status=status)
+    return app.post_json(auth_url("login"), body, status=status, headers=headers)
 
 
 def bearer(login_response: TestResponse) -> dict[str, str]:

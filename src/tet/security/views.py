@@ -109,9 +109,19 @@ class AuthViews:
             raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
         return user_id
 
+    def _client_address(self) -> str:
+        """Name the client for the rate limit, without trusting what the client sent.
+
+        ``request.client_addr`` is the first entry of ``X-Forwarded-For``, which
+        the client writes: a new value for each attempt would be a new bucket
+        for each attempt.
+        """
+        callback = self.registry.tet_auth_client_address_callback
+        address = callback(self.request) if callback else self.request.remote_addr
+        return address or "unknown"
+
     def login(self) -> dict[str, tp.Any]:
-        client_addr = self.request.client_addr or "unknown"
-        rate_limit_key = f"login:{client_addr}"
+        rate_limit_key = f"login:{self._client_address()}"
         max_attempts = self.login_rate_limit_max_attempts
         window = self.login_rate_limit_window_seconds
         if self.rate_limit_service.check_rate_limit(rate_limit_key, max_attempts, window):

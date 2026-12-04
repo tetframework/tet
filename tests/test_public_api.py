@@ -45,6 +45,7 @@ def test_tet_security_exports():
         AuthViews,
         CookieAttributes,
         Denied,
+        IClientAddressCallback,
         ILoginCallback,
         ISecretCallback,
         JWTRegisteredClaims,
@@ -80,6 +81,7 @@ def test_tet_security_authentication_exports():
         AuthLoginResult,
         AuthViews,
         CookieAttributes,
+        IClientAddressCallback,
         ILoginCallback,
         ISecretCallback,
         JWTRegisteredClaims,
@@ -216,6 +218,7 @@ def test_tet_security_config_exports():
     from tet.security.config import (
         AuthLoginResult,
         CookieAttributes,
+        IClientAddressCallback,
         ILoginCallback,
         ISecretCallback,
         JWTRegisteredClaims,

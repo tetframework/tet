@@ -9,6 +9,7 @@ from tet.security.compat import NO_PERMISSION_REQUIRED
 from tet.security.config import (
     AuthLoginResult,
     CookieAttributes,
+    IClientAddressCallback,
     ILoginCallback,
     ISecretCallback,
     JWTRegisteredClaims,
@@ -45,6 +46,7 @@ __all__ = [
     "AuthLoginResult",
     "AuthViews",
     "CookieAttributes",
+    "IClientAddressCallback",
     "ILoginCallback",
     "ISecretCallback",
     "JWTRegisteredClaims",
@@ -82,6 +84,7 @@ def _validate_token_authentication_params(
     login_rate_limit_window_seconds: tp.Any,
     security_policy: tp.Any,
     pwned_passwords_api_url: tp.Any,
+    client_address_callback: tp.Any,
 ) -> None:
     """Validate ``set_token_authentication`` arguments at configuration time.
 
@@ -105,6 +108,11 @@ def _validate_token_authentication_params(
     for name, value in (("login_callback", login_callback), ("jwk_resolver", jwk_resolver)):
         if not callable(value):
             raise ConfigurationError(f"set_token_authentication: {name} must be callable")
+
+    if client_address_callback is not None and not callable(client_address_callback):
+        raise ConfigurationError(
+            "set_token_authentication: client_address_callback must be callable or None"
+        )
 
     for name, value in (("user_id_column", user_id_column), ("jwt_algorithm", jwt_algorithm)):
         if not isinstance(value, str) or not value:
@@ -156,6 +164,7 @@ def set_token_authentication(
     login_rate_limit_max_attempts: int = DEFAULT_LOGIN_RATE_LIMIT_MAX_ATTEMPTS,
     login_rate_limit_window_seconds: int = DEFAULT_LOGIN_RATE_LIMIT_WINDOW_SECONDS,
     pwned_passwords_api_url: tp.Optional[str] = DEFAULT_PWNED_PASSWORDS_API_URL,
+    client_address_callback: tp.Optional[IClientAddressCallback] = None,
 ) -> None:
     """
     Configure token-based authentication for a Pyramid application (with conflict detection).
@@ -181,11 +190,18 @@ def set_token_authentication(
         totp_replay_state_model: Optional model for TOTP replay protection -- a single
             high-water-mark row per user (UNLOGGED table). Omit to disable.
         rate_limit_model: Optional model for rate limiting (UNLOGGED table).
-        login_rate_limit_max_attempts: Max login attempts per IP within the window (default: 10).
+        login_rate_limit_max_attempts: Max login attempts per client address within the
+            window (default: 10).
         login_rate_limit_window_seconds: Rate limit window in seconds (default: 300).
         pwned_passwords_api_url: Optional Have I Been Pwned range API URL (must end in
             ``/``). When ``None`` (the default) the breached-password check is disabled
             and password changes never contact an external service.
+        client_address_callback: Optional callable ``(request) -> str | None`` naming the
+            client an attempt is counted against. The default is ``request.remote_addr``,
+            the peer of the connection as the WSGI server reports it; a header the client
+            can set, such as ``X-Forwarded-For``, is never read. Behind a reverse proxy,
+            have the WSGI server take the address from the proxy, or pass a callback that
+            reads the header the proxy sets.
 
     Raises:
         pyramid.exceptions.ConfigurationError: If any parameter is missing or invalid.
@@ -206,6 +222,7 @@ def set_token_authentication(
         login_rate_limit_window_seconds=login_rate_limit_window_seconds,
         security_policy=security_policy,
         pwned_passwords_api_url=pwned_passwords_api_url,
+        client_address_callback=client_address_callback,
     )
 
     def register():
@@ -232,6 +249,7 @@ def set_token_authentication(
         config.registry.tet_auth_login_rate_limit_max_attempts = login_rate_limit_max_attempts
         config.registry.tet_auth_login_rate_limit_window_seconds = login_rate_limit_window_seconds
         config.registry.tet_auth_pwned_passwords_api_url = pwned_passwords_api_url
+        config.registry.tet_auth_client_address_callback = client_address_callback
 
     config.action(discriminator="set_token_authentication", callable=register)
 
