@@ -486,6 +486,7 @@ Python versions are exact, and the database image has a tag and a digest:
               - "3.12.16"
               - "3.13.18"
               - "3.14.10"
+              - "3.15.2"
         services:
           postgres:
             image: postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
@@ -502,10 +503,10 @@ Python versions are exact, and the database image has a tag and a digest:
           TEST_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/postgres
 
         steps:
-          - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+          - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
             with:
               persist-credentials: false
-          - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+          - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
             with:
               version: "0.13.9"
               python-version: ${{ matrix.python-version }}
