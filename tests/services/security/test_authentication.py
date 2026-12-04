@@ -228,9 +228,9 @@ def test_it_should_fail_to_access_the_protected_route_with_invalid_access_token(
     assert response.status_code == 403
 
 
-def test_verify_jwt_returns_none_for_expired_token(token_service, pyramid_request):
+def test_verify_jwt_returns_none_for_expired_token(token_service, jwt_signing_key):
     """Expired JWT should return None, not raise."""
-    secret = pyramid_request.registry.settings["tet.security.authentication.secret"]
+    secret = jwt_signing_key
     expired_payload = {
         "user_id": 1,
         "exp": utc_now() - timedelta(hours=1),

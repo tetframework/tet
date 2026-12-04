@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import secrets
 import typing as tp
 
 import pytest
@@ -26,18 +27,25 @@ from tet.security.authentication import (
 )
 from tet.view import view_config
 
-DB_NAME = "test_tet"
-DB_URL = os.environ.get(
-    "TET_TEST_DB_URL",
-    f"postgresql+psycopg2://test_tet:test_tet@localhost:5432/{DB_NAME}",
-)
-
 logger = logging.getLogger(__name__)
 
 
 def create_test_database():
     # TODO: create the DB, but for now on we assume it must exists
     pass
+
+
+@pytest.fixture(scope="session")
+def database_url() -> str:
+    """URL of the empty PostgreSQL test database, from ``TET_TEST_DB_URL``."""
+    url = os.environ.get("TET_TEST_DB_URL")
+    if not url:
+        pytest.fail(
+            "Set TET_TEST_DB_URL to the URL of an empty PostgreSQL test database, "
+            "e.g. postgresql+psycopg2://test_tet:PASSWORD@localhost:5432/test_tet",
+            pytrace=False,
+        )
+    return url
 
 
 @pytest.fixture()
@@ -48,8 +56,8 @@ def database():
 
 
 @pytest.fixture()
-def db_engine(database):
-    engine = create_engine(DB_URL)
+def db_engine(database, database_url):
+    engine = create_engine(database_url)
     Base.metadata.create_all(engine)
     yield engine
     with engine.begin() as conn:
@@ -98,9 +106,19 @@ def login_callback(request: Request) -> AuthLoginResult:
     )
 
 
+# A fresh signing key per test session; never a literal, never in settings
+TEST_JWT_SIGNING_KEY = secrets.token_urlsafe(32)
+
+
 def jwk_resolver(request: Request) -> str:
-    """Get it from the settings or elsewhere"""
-    return request.registry.settings["tet.security.authentication.secret"]
+    """Return the JWT signing key; applications fetch theirs from a secret store."""
+    return TEST_JWT_SIGNING_KEY
+
+
+@pytest.fixture()
+def jwt_signing_key() -> str:
+    """The key the test app signs JWTs with."""
+    return TEST_JWT_SIGNING_KEY
 
 
 @pytest.fixture()
@@ -124,13 +142,12 @@ class RootFactory(object):
 
 
 @pytest.fixture()
-def pyramid_config(db_engine):
+def pyramid_config(db_engine, database_url):
     """Fixture to create and configure a Pyramid application."""
     settings = {
-        "sqlalchemy.url": DB_URL,
+        "sqlalchemy.url": database_url,
         "project_prefix": "tet",
         "pyramid.includes": ["pyramid_tm"],
-        "tet.security.authentication.secret": "test-jwt-secret-key-at-least-32-bytes",
     }
     with tetConfigurator() as config:
         config.add_settings(settings)
