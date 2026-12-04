@@ -47,10 +47,14 @@ security = [
     "tet[sqlalchemy]",
     # Token authentication is a Pyramid 2.0 security policy
     "pyramid>=2.0",
-    "pyjwt",
+    # 2.10.0 is the first release that checks the sub claim: older ones ignore
+    # decode(subject=...). 2.10.1 stops the partial match of the iss claim
+    # (GHSA-75c5-xw7c-p5pm).
+    "pyjwt>=2.10.1",
     "pyotp",
     "qrcode>=8.0,<9.0",
-    "requests>=2.28",
+    # 2.32.4 fixes CVE-2024-47081 (netrc credentials sent to the wrong host).
+    "requests>=2.32.4",
 ]
 dev = [
     "tet[security]",

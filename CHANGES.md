@@ -68,6 +68,19 @@ Unreleased
       proxy, have the WSGI server take the client address from the proxy or
       pass the new ``client_address_callback`` to
       ``set_token_authentication()``; otherwise all clients share one bucket.
+    * ``tet.security`` (not yet released): settings are honoured everywhere.
+      Logout and revoking tokens use ``user_id_column`` (they read
+      ``.user_id`` and failed for any other name). ``AuthLoginResult``
+      ``success=False`` refuses the login even with a ``user_id``; ``success``
+      defaults to ``None``, and the result is true when it has a ``user_id``
+      and was not refused. An access token without ``exp`` is rejected.
+      ``CookieAttributes`` without ``name`` uses
+      ``long_term_token_cookie_name`` (login answered 500); a different name
+      is a ``ConfigurationError``, as are ``jwt_algorithm="none"``, an
+      algorithm PyJWT cannot use, and a ``pwned_passwords_api_url`` that is
+      not ``https://`` or does not end in ``/``. The ``security`` extra
+      requires ``pyjwt>=2.10.1`` (older releases ignore the ``sub`` check)
+      and ``requests>=2.32.4``.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;

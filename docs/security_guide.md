@@ -132,6 +132,11 @@ def login_callback(request):
 > a real `user_id` is expected.  (The request *body* key the client posts is a
 > separate, app-defined wire contract -- in these examples `"user_identity"`.)
 
+The login succeeds when the result has a `user_id` and `success` is not
+`False`.  Return `success=False` together with the `user_id` for a user you
+recognise but will not let in (locked, not yet confirmed): it is refused like
+a wrong password, with `401` and an `AuthnLoginFail` event.
+
 If MFA is enabled for the user, `tet.security` handles the challenge
 automatically -- you just need to pass through the `token` field from the
 request body.
@@ -573,24 +578,31 @@ are required have no default:
 | `login_callback` | *(required)* | Callable `(request) -> AuthLoginResult` |
 | `jwk_resolver` | *(required)* | Callable `(request) -> str | dict` returning the JWT signing key |
 | `user_id_column` | `"user_id"` | Attribute on the token model holding the user id |
-| `jwt_algorithm` | `"HS256"` | JWT signing algorithm |
+| `jwt_algorithm` | `"HS256"` | JWT signing algorithm; must be one PyJWT can use here (`RS256` and the other asymmetric ones need `cryptography` installed), never `none` |
 | `jwt_token_expiration_mins` | `15` | Access token lifetime in minutes |
 | `long_term_token_expiration_mins` | `720` | Refresh token lifetime in minutes (12 hours); applied to both the cookie and the stored token |
 | `authorization_header` | `"Authorization"` | Header name for access tokens |
 | `long_term_token_header` | `"X-Long-Token"` | Header name for the long-term token (reserved) |
 | `long_term_token_cookie_name` | `"refresh-token"` | Cookie name for refresh tokens |
 | `jwt_claims` | `JWTRegisteredClaims()` | Default registered claims for JWTs |
-| `cookie_attributes` | `None` | `CookieAttributes` for refresh token cookies |
+| `cookie_attributes` | `None` | `CookieAttributes` for refresh token cookies; leave `name` unset, the cookie is named `long_term_token_cookie_name` |
 | `security_policy` | `TokenAuthenticationPolicy()` | The Pyramid security policy |
 | `totp_replay_state_model` | `None` | Model for TOTP replay protection -- one high-water-mark row per user (enables if set) |
 | `rate_limit_model` | `None` | Model for rate limiting (enables if set) |
 | `login_rate_limit_max_attempts` | `10` | Max login attempts per client address in window |
 | `login_rate_limit_window_seconds` | `300` | Rate limit window (seconds) |
-| `pwned_passwords_api_url` | `None` | HIBP range API URL (must end in `/`); `None` disables the breach check |
+| `pwned_passwords_api_url` | `None` | HIBP range API URL (`https://`, must end in `/`); `None` disables the breach check |
 | `client_address_callback` | `None` | Callable `(request) -> str | None` naming the client for the rate limit; `None` uses `request.remote_addr` |
 
-All parameters are validated when `set_token_authentication()` is called: a
-missing required model, an empty `project_prefix`, a non-callable
-`login_callback`/`jwk_resolver`, or a non-positive expiration/rate-limit value
-raises `pyramid.exceptions.ConfigurationError` immediately, rather than failing
-on the first request.
+These are checked when `set_token_authentication()` is called, and raise
+`pyramid.exceptions.ConfigurationError` immediately rather than failing on the
+first request: a missing required model, an empty `project_prefix`, a
+non-callable `login_callback`/`jwk_resolver`/`client_address_callback`, a
+non-positive expiration/rate-limit value, a `jwt_algorithm` that is `none` or
+that PyJWT cannot use in this environment, a `pwned_passwords_api_url` that is
+not an `https://` URL ending in `/`, and a `cookie_attributes.name` that differs
+from `long_term_token_cookie_name`.
+
+Not checked at startup, because they are only known per request: the key the
+`jwk_resolver` returns (use at least 256 random bits for the `HS*` algorithms),
+and the attribute names on your models.

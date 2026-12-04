@@ -155,6 +155,9 @@ class TetTokenService(RequestScopedBaseService):
                 token,
                 self.registry.tet_auth_jwk_resolver(self.request),
                 algorithms=[self.jwt_algorithm],
+                # PyJWT checks exp only when the claim is there: a token
+                # without one would be valid for as long as the key is.
+                options={"require": ["exp"]},
                 leeway=self.jwt_claims.leeway,
                 audience=self.jwt_claims.aud,
                 subject=self.jwt_claims.sub,
@@ -173,6 +176,10 @@ class TetTokenService(RequestScopedBaseService):
         except ValueError:
             return None
 
+    @property
+    def _user_id_attribute(self) -> tp.Any:
+        return getattr(self.long_term_token_model, self.user_id_column)
+
     def _delete_execution(self, condition: list) -> None:
         stmt = delete(self.long_term_token_model).where(*condition)
         self.db_session.execute(stmt)
@@ -185,7 +192,7 @@ class TetTokenService(RequestScopedBaseService):
         every token of the user is deleted: revoking too much costs one login,
         revoking nothing leaves a thief's session alive.
         """
-        condition = [self.long_term_token_model.user_id == user.id]
+        condition = [self._user_id_attribute == user.id]
         current_token = self._current_token_or_none()
         if current_token is not None:
             condition.append(self.long_term_token_model.id != current_token.id)
@@ -206,7 +213,7 @@ class TetTokenService(RequestScopedBaseService):
             prefix=self.project_prefix,
         )
         condition = [
-            self.long_term_token_model.user_id == user.id,
+            self._user_id_attribute == user.id,
             self.long_term_token_model.id == current_token.id,
         ]
         self._delete_execution(condition)
