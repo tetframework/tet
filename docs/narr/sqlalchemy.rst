@@ -7,6 +7,10 @@ factory, a simple session/transaction setup keyed on the ``pyramid_di``
 service registry, and a password-hashing mixin for user models.
 
 These features target Tet 0.6, SQLAlchemy 2.0 and Python 3.8+.
+``tet.sqlalchemy.simple`` also needs ``pyramid_tm`` and ``zope.sqlalchemy``;
+install them with Tet's ``sqlalchemy`` extra::
+
+    uv add "tet[sqlalchemy]"
 
 The examples on this page use this model, written in the SQLAlchemy 2.0
 declarative style. Table names are singular: a table is named for what one

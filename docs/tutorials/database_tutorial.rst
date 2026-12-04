@@ -13,13 +13,13 @@ Database Setup
 
 Setting up SQLAlchemy with Tet's enhancements.
 
-Add Tet, the PostgreSQL driver, the transaction packages that
-``tet.sqlalchemy.simple`` uses and Tonnikala (the ``ALL_FEATURES`` set used below
-includes its renderer). Point ``DATABASE_URL`` at an existing PostgreSQL
-database, and generate a key for signing the session cookie, which holds the
-CSRF token::
+Add Tet with its ``sqlalchemy`` extra (the transaction packages that
+``tet.sqlalchemy.simple`` uses), the PostgreSQL driver and Tonnikala (the
+``ALL_FEATURES`` set used below includes its renderer). Point ``DATABASE_URL`` at
+an existing PostgreSQL database, and generate a key for signing the session
+cookie, which holds the CSRF token::
 
-    uv add tet tonnikala "psycopg[binary]" pyramid_tm zope.sqlalchemy
+    uv add "tet[sqlalchemy]" tonnikala "psycopg[binary]"
     export DATABASE_URL=postgresql+psycopg://localhost/tutorial
     export SESSION_SECRET="$(uv run python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 

@@ -112,12 +112,12 @@ Adding Database Support
 =======================
 
 Let's enhance our application with database support using SQLAlchemy and
-PostgreSQL. Add the PostgreSQL driver and the transaction packages that
-``tet.sqlalchemy.simple`` uses, point ``DATABASE_URL`` at an existing
-PostgreSQL database, and generate a key for signing the session cookie, which
-holds the CSRF token::
+PostgreSQL. Add the PostgreSQL driver and Tet's ``sqlalchemy`` extra, which
+brings the transaction packages ``tet.sqlalchemy.simple`` uses. Point
+``DATABASE_URL`` at an existing PostgreSQL database, and generate a key for
+signing the session cookie, which holds the CSRF token::
 
-    uv add "psycopg[binary]" pyramid_tm zope.sqlalchemy
+    uv add "tet[sqlalchemy]" "psycopg[binary]"
     export DATABASE_URL=postgresql+psycopg://localhost/tutorial
     export SESSION_SECRET="$(uv run python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 
