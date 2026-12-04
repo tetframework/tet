@@ -80,6 +80,30 @@ class RateLimitAttempt(RateLimitAttemptMixin, Base):
     __table_args__ = {"prefixes": ["UNLOGGED"]}
 ```
 
+The user's primary key may be an integer or a UUID.  With a UUID key, declare
+the foreign keys as `Mapped[uuid.UUID]`; the access token then carries the key
+as a string and `request.authenticated_userid` is a `uuid.UUID` again, so it
+compares equal to `user.id`:
+
+```python
+import uuid
+
+
+class UserAccount(UserPasswordMixin, Base):
+    __tablename__ = "user_account"
+    # uuid.uuid7 is new in Python 3.14
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
+    email: Mapped[str] = mapped_column(unique=True)
+    display_name: Mapped[str] = mapped_column()
+
+
+class Token(TokenMixin, Base):
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user_account.id"))
+```
+
+The token's own `id` stays an integer: it is part of the refresh token's
+format.
+
 `TokenMixin` stores hashed refresh tokens.  `UserPasswordMixin` (from
 `tet.sqlalchemy.password`) gives you `password` (a hashed column via passlib) and
 `validate_password()`.

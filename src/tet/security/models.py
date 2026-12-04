@@ -1,3 +1,4 @@
+import typing as tp
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, Enum, ForeignKey
@@ -67,7 +68,9 @@ class TOTPReplayStateMixin:
     __user_id_fk__ = None
 
     @declared_attr
-    def user_id(cls) -> Mapped[int]:
+    def user_id(cls) -> Mapped[tp.Any]:
+        # The column takes its type from the user key it references: an
+        # integer, a UUID.
         if not cls.__user_id_fk__:
             raise TypeError(
                 f"{cls.__name__}: set __user_id_fk__ to the user primary key to "

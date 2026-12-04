@@ -81,6 +81,11 @@ Unreleased
       not ``https://`` or does not end in ``/``. The ``security`` extra
       requires ``pyjwt>=2.10.1`` (older releases ignore the ``sub`` check)
       and ``requests>=2.32.4``.
+    * ``tet.security`` (not yet released): the user's primary key may be a
+      UUID. Login answered 500, because the ``user_id`` claim could not be
+      serialised; the claim now carries the UUID as a string and
+      ``request.authenticated_userid`` returns a ``uuid.UUID`` again when the
+      token model's user column is one.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;
