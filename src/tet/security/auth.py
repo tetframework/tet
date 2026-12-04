@@ -6,6 +6,7 @@ import typing as tp
 import requests
 from pyramid.httpexceptions import HTTPUnauthorized
 from pyramid.request import Request
+from pyramid.response import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,6 +14,7 @@ from tet.services import RequestScopedBaseService, autowired
 from tet.security.config import (
     CookieAttributes,
     PasswordChangeData,
+    DEFAULT_UNAUTHORIZED_MESSAGE,
     MIN_PASSWORD_LENGTH,
     MAX_PASSWORD_LENGTH,
     MIN_SCORE,
@@ -76,6 +78,25 @@ class TetAuthService(RequestScopedBaseService):
             **kwargs,
         )
 
+    def forget_refresh_cookie(self, response: Response) -> None:
+        """Make *response* delete the refresh-token cookie.
+
+        A browser deletes a cookie only when the path and domain match the ones
+        it was set with, so these are the ones :meth:`set_cookies` used.  Pass
+        the response that is actually sent: an error response that is raised or
+        returned is not ``request.response``.
+        """
+        cookie_attributes = self.registry.tet_auth_cookie_attributes
+        if cookie_attributes:
+            name = cookie_attributes.name or self.long_term_token_cookie_name
+            path = cookie_attributes.path
+            domain = cookie_attributes.domain
+        else:
+            name = self.long_term_token_cookie_name
+            path = self._cookie_path
+            domain = None
+        response.delete_cookie(name, path=path, domain=domain)
+
     def validate_and_create_jwt(self, *, refresh_token: str) -> str:
         try:
             token_from_db = self.token_service.retrieve_and_validate_token(
@@ -83,8 +104,9 @@ class TetAuthService(RequestScopedBaseService):
             )
         except ValueError as e:
             logger.exception(f"Error validating token: {e}")
-            self.delete_cookie(name=self.long_term_token_cookie_name)
-            raise HTTPUnauthorized() from e
+            unauthorized = HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
+            self.forget_refresh_cookie(unauthorized)
+            raise unauthorized from e
 
         user_id = getattr(token_from_db, self.token_service.user_id_column)
 

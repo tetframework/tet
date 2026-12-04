@@ -39,6 +39,20 @@ Unreleased
       authentication names on first access, so ``tet.security.csrf`` and
       ``tet.security.authorization`` work again without the extra and on
       Pyramid 1.9; ``compat.ACLHelper`` is ``None`` before Pyramid 2.0.
+    * ``tet.security`` (not yet released): an auth request that fails commits
+      what the application recorded about the failure and nothing else. The
+      views do their own writes inside a savepoint and roll it back before they
+      return the error, so a failed login leaves no refresh token and a failed
+      password change leaves the old password; the error responses carry
+      ``X-Tm: commit``, removed before sending, so that
+      ``pyramid_tm.default_commit_veto`` keeps the audit rows too.
+      ``POST /users/me/password`` no longer answers 403 after changing the
+      password when the refresh cookie is missing or stale: it and
+      ``TetTokenService.delete_other_tokens()`` then delete every refresh token
+      of the user. ``/token/refresh`` deletes an invalid refresh cookie, and
+      ``/logout`` deletes the cookie with the path and domain of
+      ``cookie_attributes``. ``handle_totp_setup()`` raises instead of
+      returning ``success: False`` after replacing the pending secret.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;

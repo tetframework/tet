@@ -56,4 +56,21 @@ class RateLimitAttempt(RateLimitAttemptMixin, Base):
     __table_args__ = {"prefixes": ["UNLOGGED"]}
 
 
-__all__ = ["User", "Token", "Base", "metadata", "TOTPReplayState", "RateLimitAttempt"]
+class AuditEntry(Base):
+    """What an application's subscribers and login callback record about a request."""
+
+    __tablename__ = "audit_entry"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event: Mapped[str] = mapped_column(Text)
+    identity: Mapped[str | None] = mapped_column(Text)
+
+
+__all__ = [
+    "AuditEntry",
+    "Base",
+    "RateLimitAttempt",
+    "TOTPReplayState",
+    "Token",
+    "User",
+    "metadata",
+]

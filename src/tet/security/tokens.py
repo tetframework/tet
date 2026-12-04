@@ -164,11 +164,14 @@ class TetTokenService(RequestScopedBaseService):
         except jwt.InvalidTokenError:
             return None
 
-    def _get_current_token(self) -> tp.Any:
-        return self.retrieve_and_validate_token(
-            token=self.request.cookies.get(self.long_term_token_cookie_name),
-            prefix=self.project_prefix,
-        )
+    def _current_token_or_none(self) -> tp.Any:
+        token = self.request.cookies.get(self.long_term_token_cookie_name)
+        if not token:
+            return None
+        try:
+            return self.retrieve_and_validate_token(token=token, prefix=self.project_prefix)
+        except ValueError:
+            return None
 
     def _delete_execution(self, condition: list) -> None:
         stmt = delete(self.long_term_token_model).where(*condition)
@@ -176,11 +179,16 @@ class TetTokenService(RequestScopedBaseService):
         self.db_session.flush()
 
     def delete_other_tokens(self, *, user: tp.Any = None) -> None:
-        current_token = self._get_current_token()
-        condition = [
-            self.long_term_token_model.user_id == user.id,
-            self.long_term_token_model.id != current_token.id,
-        ]
+        """Delete the user's refresh tokens, sparing the one in the request's cookie.
+
+        Without a valid cookie nothing tells which session is the caller's, so
+        every token of the user is deleted: revoking too much costs one login,
+        revoking nothing leaves a thief's session alive.
+        """
+        condition = [self.long_term_token_model.user_id == user.id]
+        current_token = self._current_token_or_none()
+        if current_token is not None:
+            condition.append(self.long_term_token_model.id != current_token.id)
         self._delete_execution(condition)
 
     def cleanup_expired_tokens(self) -> int:

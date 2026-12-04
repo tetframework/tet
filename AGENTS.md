@@ -158,6 +158,20 @@ never directly from the Pyramid module that might move.
   they survive transaction rollbacks (a failed login still counts).
 - TOTP replay protection is opt-in but recommended.
 
+### A failed request commits its record, and nothing else
+
+- An auth view that fails **returns** the error response: the audit row a
+  subscriber wrote and the failed-attempt counter the login callback
+  incremented are committed only when the view returns. Raising rolls them
+  back.
+- So the view's own writes are undone before it returns the error. Do them
+  inside `AuthViews._undoable()` (a savepoint), fire the success event inside
+  it and the failure event after it, and answer through `AuthViews._failure()`.
+- A service raises or returns the result. It never returns "it failed" as a
+  normal value: a returned value commits.
+- Put the cookie change on the response that is sent. An error response that
+  is raised or returned is not `request.response`.
+
 ### Don't roll your own crypto
 
 Use `secrets` for token generation, `hashlib`/`hmac` for hashing,
