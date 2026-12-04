@@ -55,14 +55,14 @@ class TOTPReplayStateMixin:
     the write-ahead log so it adds no WAL traffic on the login path::
 
         class TOTPReplayState(TOTPReplayStateMixin, Base):
-            __user_id_fk__ = "users.id"
+            __user_id_fk__ = "user_account.id"
             __table_args__ = {"prefixes": ["UNLOGGED"]}
     """
 
     __tablename__ = "totp_replay_state"
 
     #: Application-supplied target of the ``user_id`` foreign key, e.g.
-    #: ``"users.id"``.  It cannot be hardcoded here because the user table name
+    #: ``"user_account.id"``.  It cannot be hardcoded here because the user table name
     #: is application-specific.
     __user_id_fk__ = None
 
@@ -71,7 +71,7 @@ class TOTPReplayStateMixin:
         if not cls.__user_id_fk__:
             raise TypeError(
                 f"{cls.__name__}: set __user_id_fk__ to the user primary key to "
-                'reference, e.g. __user_id_fk__ = "users.id"'
+                'reference, e.g. __user_id_fk__ = "user_account.id"'
             )
         return mapped_column(ForeignKey(cls.__user_id_fk__), primary_key=True)
 
@@ -108,7 +108,7 @@ class TokenMixin:
 
     """
 
-    __tablename__ = "tokens"
+    __tablename__ = "token"
     id: Mapped[int] = mapped_column(primary_key=True)
     secret_hash: Mapped[str] = mapped_column()
     created_at: Mapped[datetime | None] = mapped_column(DateTime(True), default=utc_now)

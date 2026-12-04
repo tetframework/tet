@@ -6,24 +6,22 @@ from tet.security.authentication import (
 )
 from tet.sqlalchemy.password import UserPasswordMixin
 
+from tet.sqlalchemy.simple import DEFAULT_NAMING_CONVENTION
+
 from sqlalchemy import ForeignKey, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.schema import MetaData
 
-NAMING_CONVENTION = {
-    "ix": "ix_%(column_0_label)s",
-    "uq": "uq_%(table_name)s_%(column_0_name)s",
-    "ck": "ck_%(table_name)s_%(constraint_name)s",
-    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
-    "pk": "pk_%(table_name)s",
-}
 
-metadata = MetaData(naming_convention=NAMING_CONVENTION)
-Base = declarative_base(metadata=metadata)
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
+
+
+metadata = Base.metadata
 
 
 class User(UserPasswordMixin, Base):
-    __tablename__ = "user"
+    __tablename__ = "user_account"  # "user" is reserved in PostgreSQL
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(Text, unique=True)
     name: Mapped[str] = mapped_column(Text, unique=True)
@@ -33,7 +31,7 @@ class User(UserPasswordMixin, Base):
 
 class Token(TokenMixin, Base):
     __tablename__ = "token"
-    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
     user: Mapped[User] = relationship(backref="tokens")
 
 
@@ -49,7 +47,7 @@ class MultiFactorAuthenticationMethod(MultiFactorAuthenticationMethodMixin, Base
 
 
 class TOTPReplayState(TOTPReplayStateMixin, Base):
-    __user_id_fk__ = "user.id"
+    __user_id_fk__ = "user_account.id"
     __table_args__ = {"prefixes": ["UNLOGGED"]}
 
 
