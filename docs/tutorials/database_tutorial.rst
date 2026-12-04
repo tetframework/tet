@@ -34,8 +34,6 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
 
     # myapp/models.py
     from datetime import datetime, timezone
-    from typing import List, Optional
-
     from sqlalchemy import Column, DateTime, ForeignKey, MetaData, String, Table, Text
     from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
     from tet.sqlalchemy.password import UserPasswordMixin
@@ -70,7 +68,7 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
         is_active: Mapped[bool] = mapped_column(default=True)
 
         # Relationships
-        posts: Mapped[List["Post"]] = relationship(back_populates="author")
+        posts: Mapped[list["Post"]] = relationship(back_populates="author")
 
         def __json__(self, request):
             """JSON serialization for Tet's renderer."""
@@ -89,7 +87,7 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
         id: Mapped[int] = mapped_column(primary_key=True)
         title: Mapped[str] = mapped_column(String(200))
         slug: Mapped[str] = mapped_column(String(200), unique=True)
-        content: Mapped[Optional[str]] = mapped_column(Text)
+        content: Mapped[str | None] = mapped_column(Text)
         author_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
         created_at: Mapped[datetime] = mapped_column(
             DateTime(timezone=True), default=utc_now
@@ -98,8 +96,8 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
 
         # Relationships
         author: Mapped[UserAccount] = relationship(back_populates="posts")
-        comments: Mapped[List["Comment"]] = relationship(back_populates="post")
-        tags: Mapped[List["Tag"]] = relationship(secondary=post_tag)
+        comments: Mapped[list["Comment"]] = relationship(back_populates="post")
+        tags: Mapped[list["Tag"]] = relationship(secondary=post_tag)
 
         def __json__(self, request):
             return {
@@ -134,9 +132,7 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
         name: Mapped[str] = mapped_column(String(50), unique=True)
 
 ``Column`` appears only in the ``post_tag`` association table, which is a plain
-``Table`` rather than a mapped class. ``typing.List`` and ``Optional`` keep the
-annotations valid on Python 3.8; on newer Pythons ``list["Post"]`` and
-``str | None`` work as well.
+``Table`` rather than a mapped class.
 
 Database Engine Setup
 ---------------------

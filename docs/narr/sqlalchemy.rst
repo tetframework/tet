@@ -6,7 +6,7 @@ Tet provides enhanced SQLAlchemy integration with a custom traversal root
 factory, a simple session/transaction setup keyed on the ``pyramid_di``
 service registry, and a password-hashing mixin for user models.
 
-These features target Tet 0.6, SQLAlchemy 2.0 and Python 3.8+.
+These features target Tet 0.6, SQLAlchemy 2.0 and Python 3.10+.
 ``tet.sqlalchemy.simple`` also needs ``pyramid_tm`` and ``zope.sqlalchemy``;
 install them with Tet's ``sqlalchemy`` extra::
 
