@@ -12,7 +12,9 @@ repos:
     rev: 77490ffa33bfc0928975ae3cf904219903db755d  # v6.2.5
     hooks:
       - id: rstcheck
-        additional_dependencies: ['rstcheck[sphinx,toml]==6.2.5']
+        # The packages of the rstcheck[sphinx,toml] extras. Naming rstcheck itself
+        # conflicts: the tagless SHA checkout builds as version 0.1.dev1.
+        additional_dependencies: ['sphinx==8.1.3', 'tomli==2.5.0']
 
   # Keep the Python code-block examples in the docs ruff-formatted.
   # Run tools/format_doc_examples.py (no --check) to apply the fixes.
