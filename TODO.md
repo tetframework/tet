@@ -2,15 +2,17 @@
 
 ## Upstream
 
-- Pyramid depends on `pkg_resources` which was removed in setuptools 82.
-  Pin `setuptools<82` until Pyramid releases a fix.
+- Pyramid imports `pkg_resources`, which setuptools 82 removed. Pyramid 2.1
+  requires `setuptools<82` itself; older Pyramid releases don't, so an app on
+  Pyramid < 2.1 must pin `setuptools<82`. Tet allows `pyramid>=1.9`.
 
 ## Security
 
 ### TOTP replay protection — DONE
 - ~~Add an UNLOGGED PostgreSQL table to track used TOTP time steps per user~~
-- Implemented via `TOTPUsedCodeMixin` + `FOR UPDATE` on the MFA method row
-- `cleanup_used_codes()` method available for periodic cleanup
+- Implemented as one high-water-mark row per user (`TOTPReplayStateMixin`,
+  `totp_replay_state_model`): a code whose time step is not newer than the
+  last accepted one is rejected. No growth, no cleanup job.
 
 ### Rate limiting — DONE
 - ~~Login endpoint has no rate limiting~~
@@ -26,7 +28,8 @@
 ### Pyramid 2.0 compatibility — DONE
 - ~~`NO_PERMISSION_REQUIRED` still imported from `pyramid.security`~~
 - Now uses try/except compatibility import (pyramid.authorization → pyramid.security fallback)
-- CI matrix tests both Pyramid ~=1.9.0 and ~=2.0
+- CI tests only the locked Pyramid (2.1); add a job for the oldest supported
+  Pyramid
 
 ### TOTP secret encryption at rest
 - TOTP secrets are stored as plaintext in the `data` JSONB column
@@ -49,9 +52,9 @@
 - Current approach (Python verify + FOR UPDATE + insert) is safe but
   requires a round trip per step
 
-### Test infrastructure
-- Tests depend on a running PostgreSQL instance (`test_tet` database)
-- Consider testcontainers or similar for CI portability
+### Test infrastructure — DONE
+- Tests use the PostgreSQL database at `TET_TEST_DB_URL`; CI runs a
+  digest-pinned `postgres:18` service
 
 ## Documentation
 - Document why `require_csrf=False` on all auth endpoints (stateless Bearer token auth)
