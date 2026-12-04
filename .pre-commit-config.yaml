@@ -1,7 +1,7 @@
 repos:
   # Python formatting and linting
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.4.4
+    rev: f8a3f8c471fb698229face5ed7640a64900b781e  # v0.4.4
     hooks:
       - id: ruff
         args: [--fix]
@@ -9,10 +9,10 @@ repos:
 
   # reStructuredText checking
   - repo: https://github.com/rstcheck/rstcheck
-    rev: v6.2.5
+    rev: 77490ffa33bfc0928975ae3cf904219903db755d  # v6.2.5
     hooks:
       - id: rstcheck
-        additional_dependencies: ['rstcheck[sphinx,toml]']
+        additional_dependencies: ['rstcheck[sphinx,toml]==6.2.5']
 
   # Keep the Python code-block examples in the docs ruff-formatted.
   # Run tools/format_doc_examples.py (no --check) to apply the fixes.
@@ -34,7 +34,7 @@ repos:
 
   # General file checks
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.5.0
+    rev: c4a0b883114b00d8d76b479c820ce7950211c99b  # v4.5.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer

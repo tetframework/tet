@@ -52,6 +52,27 @@ test = [
     "pytest-cov",
 ]
 
+[dependency-groups]
+docs = [
+    "sphinx",
+    "sphinx-rtd-theme",
+    "myst-parser",
+]
+
+[tool.uv]
+# Dependency cooldown: only resolve releases at least two weeks old.
+exclude-newer = "2 weeks"
+# Pin the build backend for builds uv runs (CI, release, editable installs).
+build-constraint-dependencies = [
+    "setuptools==84.2.1; python_version >= '3.10'",
+    "setuptools==82.0.1; python_version == '3.9'",
+    "setuptools==75.3.4; python_version < '3.9'",
+    "wheel==0.48.0; python_version >= '3.9'",
+    "wheel==0.45.1; python_version < '3.9'",
+    "packaging==26.3; python_version >= '3.9'",
+    "packaging==26.2; python_version < '3.9'",
+]
+
 [project.urls]
 Homepage = "http://www.anttipatterns.com"
 Repository = "https://github.com/tetframework/tet"
