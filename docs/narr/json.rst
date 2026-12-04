@@ -198,9 +198,7 @@ You can register multiple JSON renderers with different names:
 
             # Create a custom renderer for API responses
             api_renderer = JSON()
-            api_renderer.add_adapter(
-                Parrot, lambda obj, req: {"id": obj.id, "name": obj.name}
-            )
+            api_renderer.add_adapter(Parrot, lambda obj, req: {"id": obj.id, "name": obj.name})
 
             config.add_json_renderer(renderer=api_renderer, name="api_json")
 

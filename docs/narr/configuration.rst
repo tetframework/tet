@@ -270,9 +270,7 @@ default makes a missing variable fail at startup:
     def main(config):
         config.add_settings({"sqlalchemy.url": os.environ["DATABASE_URL"]})
         config.set_session_factory(
-            SignedCookieSessionFactory(
-                os.environ["SESSION_SECRET"], httponly=True, secure=True
-            )
+            SignedCookieSessionFactory(os.environ["SESSION_SECRET"], httponly=True, secure=True)
         )
         config.include("tet.sqlalchemy.simple")
         config.setup_sqlalchemy()

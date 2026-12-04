@@ -82,14 +82,10 @@ def add_json_adapter(
     :param adapter: Callable taking (obj, request) and returning JSON-serializable data
     :param renderer: Name of the renderer to add the adapter to (default: 'json')
     """
-    _get_json_renderer_registry(config)[renderer].add_adapter(
-        type_or_iface=for_, adapter=adapter
-    )
+    _get_json_renderer_registry(config)[renderer].add_adapter(type_or_iface=for_, adapter=adapter)
 
 
-def construct_default_renderer(
-    renderer_factory: Callable[..., Any] = JSON, **renderer_args
-):
+def construct_default_renderer(renderer_factory: Callable[..., Any] = JSON, **renderer_args):
     """
     Construct a JSON renderer with default type adapters.
 

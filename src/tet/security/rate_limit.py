@@ -18,17 +18,13 @@ class TetRateLimitService(RequestScopedBaseService):
 
     def __init__(self, request: Request):
         super().__init__(request=request)
-        self.rate_limit_model: tp.Any = getattr(
-            self.registry, "tet_auth_rate_limit_model", None
-        )
+        self.rate_limit_model: tp.Any = getattr(self.registry, "tet_auth_rate_limit_model", None)
 
     @property
     def enabled(self) -> bool:
         return self.rate_limit_model is not None
 
-    def check_rate_limit(
-        self, key: str, max_attempts: int, window_seconds: int
-    ) -> bool:
+    def check_rate_limit(self, key: str, max_attempts: int, window_seconds: int) -> bool:
         """Record an attempt and return True if the rate limit is exceeded.
 
         Uses a separate connection so the record survives transaction rollback
@@ -64,7 +60,5 @@ class TetRateLimitService(RequestScopedBaseService):
         cutoff = utc_now() - timedelta(seconds=older_than_seconds)
         engine = self.session.get_bind()
         with engine.begin() as conn:
-            result = conn.execute(
-                table.delete().where(table.c.attempted_at < cutoff)
-            )
+            result = conn.execute(table.delete().where(table.c.attempted_at < cutoff))
             return result.rowcount

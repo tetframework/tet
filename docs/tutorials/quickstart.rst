@@ -200,9 +200,7 @@ call the service and return.
             return user
 
         def list_all(self):
-            return self.db_session.scalars(
-                select(UserAccount).order_by(UserAccount.id)
-            ).all()
+            return self.db_session.scalars(select(UserAccount).order_by(UserAccount.id)).all()
 
 **Enhanced app.py**
 
@@ -253,9 +251,7 @@ call the service and return.
 
         # The CSRF check of security.csrf keeps its token in the session
         config.set_session_factory(
-            SignedCookieSessionFactory(
-                os.environ["SESSION_SECRET"], httponly=True, samesite="Strict"
-            )
+            SignedCookieSessionFactory(os.environ["SESSION_SECRET"], httponly=True, samesite="Strict")
         )
 
         # Routes

@@ -284,9 +284,7 @@ view:
             return self.db_session.scalars(select(UserAccount)).all()
 
         def list_public(self):
-            return self.db_session.scalars(
-                select(UserAccount).where(UserAccount.is_public)
-            ).all()
+            return self.db_session.scalars(select(UserAccount).where(UserAccount.is_public)).all()
 
 
     # myapp/views.py
@@ -481,9 +479,7 @@ the view only reads the page parameters:
 
         def page(self, page, per_page):
             statement = select(Post).order_by(Post.created_at.desc())
-            total = self.db_session.scalar(
-                select(func.count()).select_from(statement.subquery())
-            )
+            total = self.db_session.scalar(select(func.count()).select_from(statement.subquery()))
             items = self.db_session.scalars(
                 statement.offset((page - 1) * per_page).limit(per_page)
             ).all()
