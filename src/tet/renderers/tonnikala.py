@@ -50,11 +50,12 @@ Using Tonnikala templates::
 
 
     # In views.py
-    from pyramid.view import view_config
+    from tet.view import ServiceViews, view_config
 
-    @view_config(route_name="home", renderer="templates/home.tk")
-    def home(request):
-        return {"title": "Welcome", "name": "World"}
+    class HomeViews(ServiceViews):
+        @view_config(route_name="home", renderer="templates/home.tk")
+        def home(self):
+            return {"title": "Welcome", "name": "World"}
 
 Sample template (home.tk)::
 
