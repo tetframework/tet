@@ -45,6 +45,8 @@ sqlalchemy = [
 ]
 security = [
     "tet[sqlalchemy]",
+    # Token authentication is a Pyramid 2.0 security policy
+    "pyramid>=2.0",
     "pyjwt",
     "pyotp",
     "qrcode>=8.0,<9.0",

@@ -7,7 +7,9 @@ top of `pyramid_di`) and ships ready-made views that you can mount under any
 route prefix.
 
 Install it with the `security` extra, which also brings the transaction
-packages of `tet.sqlalchemy.simple`:
+packages of `tet.sqlalchemy.simple`. Token authentication is a Pyramid 2.0
+security policy, so the extra requires Pyramid 2.0 or newer; `tet.security.csrf`
+and `tet.security.authorization` need neither the extra nor Pyramid 2.0:
 
 ```bash
 uv add "tet[security]" "psycopg[binary]"
