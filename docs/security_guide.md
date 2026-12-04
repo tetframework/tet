@@ -2,8 +2,16 @@
 
 `tet.security` provides JWT-based authentication, refresh tokens, multi-factor
 authentication (TOTP), rate limiting, and password management for Pyramid
-applications.  It builds on `pyramid_di` for dependency injection and ships
-ready-made views that you can mount under any route prefix.
+applications.  It builds on Tet's request-scoped services (`tet.services`, on
+top of `pyramid_di`) and ships ready-made views that you can mount under any
+route prefix.
+
+Install it with the `security` extra, which also brings the transaction
+packages of `tet.sqlalchemy.simple`:
+
+```bash
+uv add "tet[security]" "psycopg[binary]"
+```
 
 ## Quick start
 
@@ -14,10 +22,11 @@ the three required ones (user, token, MFA method) plus two optional ones
 (replay-protection state and rate-limit attempts).  You add the foreign keys
 (or, for `TOTPReplayState`, the FK target via `__user_id_fk__`) and any extra
 columns.  The examples use SQLAlchemy 2.0 typed declarative
-(`Mapped` / `mapped_column`).
+(`Mapped` / `mapped_column`).  Table names are singular; `user` is a reserved
+word in PostgreSQL, hence `user_account`.
 
 ```python
-from sqlalchemy import ForeignKey
+from sqlalchemy import ForeignKey, MetaData
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from tet.security.models import (
@@ -27,25 +36,26 @@ from tet.security.models import (
     TokenMixin,
 )
 from tet.sqlalchemy.password import UserPasswordMixin
+from tet.sqlalchemy.simple import DEFAULT_NAMING_CONVENTION
 
 
 class Base(DeclarativeBase):
-    pass
+    metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
 
 
-class User(UserPasswordMixin, Base):
-    __tablename__ = "users"
+class UserAccount(UserPasswordMixin, Base):
+    __tablename__ = "user_account"
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True)
     display_name: Mapped[str] = mapped_column()
 
 
 class Token(TokenMixin, Base):
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
 
 
 class MultiFactorAuthMethod(MultiFactorAuthenticationMethodMixin, Base):
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
 
 
 class TOTPReplayState(TOTPReplayStateMixin, Base):
@@ -55,7 +65,7 @@ class TOTPReplayState(TOTPReplayStateMixin, Base):
     it adds no write amplification on every login.  The mixin owns the
     ``user_id`` primary key; you only point it at your user table.
     """
-    __user_id_fk__ = "users.id"
+    __user_id_fk__ = "user_account.id"
     __table_args__ = {"prefixes": ["UNLOGGED"]}
 
 
@@ -82,16 +92,20 @@ with the current request; you verify credentials and return an
 `AuthLoginResult`:
 
 ```python
-from pyramid.httpexceptions import HTTPUnauthorized
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 from tet.security.config import AuthLoginResult
+
 
 def login_callback(request):
     body = request.json_body
     email = body.get("user_identity", "")
     password = body.get("password", "")
 
-    db = request.find_service(name="db")  # or however you get your session
-    user = db.query(User).filter_by(email=email).one_or_none()
+    session = request.find_service(Session)
+    user = session.scalars(
+        select(UserAccount).where(UserAccount.email == email)
+    ).one_or_none()
 
     if user is None or not user.validate_password(password):
         return AuthLoginResult(user_id=None, success=False)
@@ -118,12 +132,18 @@ request body.
 
 ### 3. Provide a JWK resolver
 
-The JWK resolver returns the secret used to sign and verify JWTs.  The
-simplest case is a shared secret from your settings:
+The JWK resolver returns the secret used to sign and verify JWTs.  Keep the
+key out of your code and your `.ini` files.  The simplest case is a shared
+secret read from the environment at startup:
 
 ```python
+import os
+
+JWT_SIGNING_KEY = os.environ["JWT_SIGNING_KEY"]
+
+
 def jwk_resolver(request):
-    return request.registry.settings["auth.jwt_secret"]
+    return JWT_SIGNING_KEY
 ```
 
 For asymmetric algorithms (RS256, ES256, ...) return the appropriate key
@@ -131,16 +151,35 @@ object.
 
 ### 4. Wire it up in your Pyramid configuration
 
+`tet.security` gets the database session from Tet's request-scoped `Session`
+service, so set up `tet.sqlalchemy.simple` first:
+
 ```python
-from pyramid.config import Configurator
+import os
+
+from tet.config import Configurator
+from tet.security.compat import Allow, Authenticated
 from tet.security.config import (
     CookieAttributes,
     JWTRegisteredClaims,
 )
 
 
+class RootFactory:
+    # The tet.security routes require the "view" permission
+    __acl__ = [(Allow, Authenticated, "view")]
+
+    def __init__(self, request):
+        self.request = request
+
+
 def main(global_config, **settings):
-    config = Configurator(settings=settings)
+    config = Configurator(settings=settings, root_factory=RootFactory)
+
+    # Request-scoped Session, committed or rolled back by pyramid_tm
+    config.include("tet.sqlalchemy.simple")
+    config.add_settings({"sqlalchemy.url": os.environ["DATABASE_URL"]})
+    config.setup_sqlalchemy()
 
     # Include tet.security -- registers routes, views, and services
     config.include("tet.security.authentication", route_prefix="api/auth")
@@ -149,7 +188,7 @@ def main(global_config, **settings):
     config.set_token_authentication(
         long_term_token_model=Token,
         multi_factor_auth_method_model=MultiFactorAuthMethod,
-        user_model=User,
+        user_model=UserAccount,
         project_prefix="MYAPP_",
         login_callback=login_callback,
         jwk_resolver=jwk_resolver,
@@ -174,7 +213,8 @@ def main(global_config, **settings):
         pwned_passwords_api_url="https://api.pwnedpasswords.com/range/",
     )
 
-    config.scan()
+    config.scan_services("myapp.services")
+    config.scan("myapp.views")
     return config.make_wsgi_app()
 ```
 
@@ -202,7 +242,8 @@ After the setup above, the following routes are available (under your chosen
 
 `/login` and `/token/refresh` require no authentication.  Every other route
 requires a valid access token in the `Authorization: Bearer` header (the default
-permission is `"view"`).  `/logout` is a special case: the route itself carries
+permission is `"view"`, which the `RootFactory` above grants to authenticated
+users).  `/logout` is a special case: the route itself carries
 no Pyramid permission, but its handler still requires the access token (to
 identify the user) **and** the refresh-token cookie (to find the token to
 revoke) -- so in practice logging out needs both.
@@ -286,7 +327,12 @@ Every authentication action fires a Pyramid event that you can subscribe to
 for logging, auditing, or side effects:
 
 ```python
-from tet.security.events import AuthnLoginSuccess, AuthnLoginFail
+import logging
+
+from tet.security.events import AuthnLoginFail, AuthnLoginSuccess
+
+log = logging.getLogger(__name__)
+
 
 def on_login_success(event):
     log.info("Login: user=%s ip=%s", event.named_identity, event.request.client_addr)
@@ -398,12 +444,15 @@ The following services are registered and available via `request.find_service()`
   method management, replay protection.
 - **`TetRateLimitService`** -- rate limit checking and cleanup.
 
-All are request-scoped.  In your own services, inject them with `autowired()`:
+All are request-scoped.  In your own services (registered with
+`config.scan_services()`), inject them with `autowired()`:
 
 ```python
-from pyramid_di import RequestScopedBaseService, autowired
 from tet.security.tokens import TetTokenService
+from tet.services import RequestScopedBaseService, autowired, service
 
+
+@service()
 class MyService(RequestScopedBaseService):
     token_service: TetTokenService = autowired(TetTokenService)
 
