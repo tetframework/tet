@@ -160,9 +160,11 @@ class AuthViews:
         refresh_token = self.request.cookies.get(self.long_term_token_cookie_name)
         if not refresh_token:
             try:
-                refresh_token = self.request.json_body.get("refresh_token")
-            except Exception:
-                pass
+                body = self.request.json_body
+            except ValueError:  # no body, or not JSON
+                body = None
+            if isinstance(body, dict):
+                refresh_token = body.get("refresh_token")
         if not refresh_token:
             raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
 

@@ -1324,6 +1324,19 @@ def test_refresh_token_with_no_body(pyramid_test_app):
     assert response.status_code == 401
 
 
+def test_refresh_token_with_non_object_json_body(pyramid_test_app):
+    """A JSON body that is not an object carries no refresh token: 401, not 500."""
+    pyramid_test_app.cookiejar.clear()
+    response = pyramid_test_app.post(
+        "/api/v1/auth/token/refresh",
+        params=json.dumps(["refresh_token"]),
+        content_type="application/json",
+        status=401,
+        expect_errors=True,
+    )
+    assert response.status_code == 401
+
+
 def test_login_key_error_returns_400(pyramid_test_app, capture_token, pyramid_request):
     """KeyError inside login try block should return 400."""
     with patch.object(TetTokenService, "create_long_term_token", side_effect=KeyError("field")):

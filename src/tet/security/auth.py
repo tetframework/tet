@@ -99,7 +99,11 @@ class TetAuthService(RequestScopedBaseService):
         if not self.pwned_passwords_api_url:
             return False
 
-        sha1_hash = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+        # The Pwned Passwords range API is keyed by SHA-1 (k-anonymity: only the
+        # first five hex digits are sent); the hash protects nothing here.
+        sha1_hash = (
+            hashlib.sha1(password.encode("utf-8"), usedforsecurity=False).hexdigest().upper()
+        )
         prefix, suffix = sha1_hash[:5], sha1_hash[5:]
         url = f"{self.pwned_passwords_api_url}{prefix}"
         try:
