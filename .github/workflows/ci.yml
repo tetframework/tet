@@ -63,4 +63,24 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The lock tests Pyramid 2.1 (2.0.2 on Python < 3.10). pyproject.toml allows
+  # pyramid>=1.9, so also test the oldest supported release.
+  oldest-pyramid:
+    name: test (Python 3.8.20, Pyramid 1.9.4)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv and Python 3.8.20
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.8.20"
+      - name: Install dependencies
+        run: uv sync --locked --extra test
+      - name: Run tests with Pyramid 1.9.4
+        run: uv run --locked --extra test --with "pyramid==1.9.4" pytest
+
   # Publishing to PyPI is handled by release.yml (OIDC trusted publishing).

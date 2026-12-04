@@ -25,7 +25,8 @@ Unreleased
     * Development: dependencies are locked in ``uv.lock`` with a two-week
       cooldown; CI, releases and Read the Docs install from it. GitHub Actions
       and pre-commit hooks are pinned to commit SHAs. CI also runs on Python
-      3.15. Each ``CLAUDE.md`` only includes its ``AGENTS.md``.
+      3.15, and on the oldest supported Pyramid, 1.9.4. Each ``CLAUDE.md``
+      only includes its ``AGENTS.md``.
     * ``tet.security`` (not yet released): ``TokenMixin``'s default table is
       ``token``, not ``tokens``; set ``__tablename__`` to keep the old name.
       Queries use ``select()``. The ``security`` extra includes ``sqlalchemy``.
