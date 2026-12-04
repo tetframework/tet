@@ -1,6 +1,45 @@
 # Changes
 
 
+Unreleased
+
+    * The default JSON renderer serializes SQLAlchemy ``Row`` objects (the old
+      ``AbstractKeyedTuple`` adapter never loaded on SQLAlchemy 1.4 or later)
+      and ``uuid.UUID``.
+    * Requires SQLAlchemy 2.0. ``UserPasswordMixin`` uses ``mapped_column()``.
+      ``tet.sqlalchemy.simple.declarative_base()`` is deprecated: subclass
+      ``sqlalchemy.orm.DeclarativeBase`` with ``DEFAULT_NAMING_CONVENTION``.
+    * New ``sqlalchemy`` extra installs ``pyramid_tm`` and ``zope.sqlalchemy``,
+      which ``tet.sqlalchemy.simple`` needs: ``uv add "tet[sqlalchemy]"``.
+    * ``tet.util.crypt.crypt()`` uses passlib's ``hash()`` instead of the
+      deprecated ``encrypt()``; requires passlib 1.7.
+    * Docs and docstrings: thin ``ServiceViews`` classes calling services,
+      imports from ``tet.view`` and ``tet.services``, SQLAlchemy 2.0 models with
+      singular table names, PostgreSQL only, configuration from the environment.
+    * Docs fixes: removed settings Tet never read (``session.*``, ``csrf.secret``,
+      ``auth.*``) and the nonexistent ``pyramid_session`` include; apps using
+      ``security.csrf`` now register a session factory; Tonnikala template names
+      are ``package:path`` specs (a bare path is not resolved relative to the
+      view's package); the tutorials install ``tonnikala`` and
+      ``tet[sqlalchemy]`` where they need them.
+    * Development: dependencies are locked in ``uv.lock`` with a two-week
+      cooldown; CI, releases and Read the Docs install from it. GitHub Actions
+      and pre-commit hooks are pinned to commit SHAs. CI also runs on Python
+      3.15, and on the oldest supported Pyramid, 1.9.4. Each ``CLAUDE.md``
+      only includes its ``AGENTS.md``.
+    * ``tet.security`` (not yet released): ``TokenMixin``'s default table is
+      ``token``, not ``tokens``; set ``__tablename__`` to keep the old name.
+      Queries use ``select()``. The ``security`` extra includes ``sqlalchemy``
+      and requires Pyramid 2.0. ``tet.security`` imports its token
+      authentication names on first access, so ``tet.security.csrf`` and
+      ``tet.security.authorization`` work again without the extra and on
+      Pyramid 1.9; ``compat.ACLHelper`` is ``None`` before Pyramid 2.0.
+    * New ``tet.util.clock.utc_now()`` returns the current time as an aware
+      UTC datetime; ``tet.security`` uses it for every timestamp.
+    * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;
+      ruff and pytest settings moved into ``pyproject.toml``.
+
+
 2026-06-17  Antti Haapala  <antti.haapala@anttipatterns.com>
 
     * 0.6a2: Add ``tet.security`` module with JWT-based authentication,
@@ -8,15 +47,23 @@
       password management, and Pyramid security policy integration.
       Installable via the ``tet[security]`` extra.
     * New SQLAlchemy model mixins: ``TokenMixin``,
-      ``MultiFactorAuthenticationMethodMixin``, ``TOTPUsedCodeMixin``,
+      ``MultiFactorAuthenticationMethodMixin``, ``TOTPReplayStateMixin``,
       ``RateLimitAttemptMixin``.
     * Pyramid 2.0 compatibility for security/authorization imports.
     * Auth views registered via ``config.include("tet.security.authentication")``.
     * Event system for login, logout, password change, MFA, and token
       revocation (``tet.security.events``).
-    * TOTP replay protection via UNLOGGED tables.
+    * TOTP replay protection via a single high-water-mark row per user
+      (``totp_replay_state_model``, ``TOTPReplayStateMixin``); the application
+      binds the primary key. Use an UNLOGGED table so the hot login path adds no
+      WAL traffic. Replaces the earlier used-code history table -- no growth and
+      no cleanup job.
     * Login rate limiting by client IP.
-    * Breached password checking via Have I Been Pwned API (k-anonymity).
+    * Optional breached-password checking via Have I Been Pwned API
+      (k-anonymity); opt in by passing ``pwned_passwords_api_url``. No external
+      service is contacted unless configured.
+    * ``set_token_authentication`` validates its arguments at configuration
+      time, raising ``pyramid.exceptions.ConfigurationError`` on bad input.
     * Drop Python 3.8, 3.9 support. Require Python >= 3.10.
 
 

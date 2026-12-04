@@ -10,9 +10,9 @@ DEFAULT_JWT_ALGORITHM = "HS256"
 DEFAULT_JWT_TOKEN_EXPIRATION_MINS = 15
 DEFAULT_LONG_TERM_TOKEN_EXPIRATION_MINS = 60 * 12
 DEFAULT_USER_ID_COLUMN = "user_id"
-DEFAULT_LONG_TERM_TOKEN_NAME = "X-Long-Token"
+DEFAULT_LONG_TERM_TOKEN_NAME = "X-Long-Token"  # nosec B105  # a header name, not a secret
 DEFAULT_AUTHORIZATION_HEADER = "Authorization"
-DEFAULT_REFRESH_TOKEN_COOKIE_NAME = "refresh-token"
+DEFAULT_REFRESH_TOKEN_COOKIE_NAME = "refresh-token"  # nosec B105  # a cookie name, not a secret
 DEFAULT_PATH = "/"
 DEFAULT_UNAUTHORIZED_MESSAGE = """Access denied. You are not authorised to access this resource.
 Please ensure that your credentials are correct and try again.
@@ -23,11 +23,12 @@ UTC = timezone.utc
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 128
 MIN_SCORE = 2
-KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM = "settings.profile.changePasswordForm"
+KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM = "settings.profile.changePasswordForm"  # nosec B105  # a form key prefix, not a secret
 MFA_REQUIRED_KEY = "mfa_required"
 TOKEN_ID_BYTE_LENGTH = 8
 DEFAULT_LOGIN_RATE_LIMIT_MAX_ATTEMPTS = 10
 DEFAULT_LOGIN_RATE_LIMIT_WINDOW_SECONDS = 300
+DEFAULT_PWNED_PASSWORDS_API_URL = None
 
 
 @dataclasses.dataclass
@@ -70,8 +71,8 @@ class JWTRegisteredClaims:
                 iss="my-auth-service",
                 sub="user123",
                 aud="my-api.example.com",
-                exp=datetime.now(UTC) + timedelta(hours=1),
-                iat=datetime.now(UTC),
+                exp=utc_now() + timedelta(hours=1),
+                iat=utc_now(),
                 jti="unique-token-id-456"
             )
 
@@ -98,7 +99,9 @@ class JWTRegisteredClaims:
         Returns:
             dict[str, Any]: A dictionary representation of the registered claims.
         """
-        return {k: v for k, v in dataclasses.asdict(self).items() if v is not None and k != "leeway"}
+        return {
+            k: v for k, v in dataclasses.asdict(self).items() if v is not None and k != "leeway"
+        }
 
 
 @dataclasses.dataclass
@@ -163,17 +166,26 @@ class AuthLoginResult:
     """
     Dataclass for storing login data.
 
+    Note:
+        ``user_id`` and ``named_identity`` are two different things.  ``user_id``
+        is the internal primary key used to look up tokens and authorise
+        requests.  ``named_identity`` is the *named identity* the user logged in
+        with -- an email address, username, etc. -- and is used only for
+        logging and auditing (it is the value carried by the ``AuthnLogin*``
+        events).  Never use ``named_identity`` where a real ``user_id`` is
+        expected.
+
     Attributes:
-        user_id: Unique identifier of the user.
+        user_id: Internal unique identifier (primary key) of the user.
         totp_token: Optional TOTP (Time-based One-Time Password) token for MFA.
-        user_identity: Optional user identity (e.g., email, username, or id).
+        named_identity: Optional human/named identity (e.g., email or username).
         mfa_required_key: Key indicating if MFA is required.
         success: Boolean indicating whether the login was successful.
     """
 
     user_id: tp.Any
     totp_token: tp.Optional[str] = None
-    user_identity: tp.Optional[str] = None
+    named_identity: tp.Optional[str] = None
     mfa_required_key: str = MFA_REQUIRED_KEY
     success: bool = False
 

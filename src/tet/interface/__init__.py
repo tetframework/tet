@@ -43,9 +43,7 @@ class InterfaceImplementor(_InterfaceBase):
 
     @property
     def zope_interface(cls):
-        raise AttributeError(
-            f"{cls} is not a SimpleInterface, and therefore has no Zope Interface"
-        )
+        raise AttributeError(f"{cls} is not a SimpleInterface, and therefore has no Zope Interface")
 
 
 def SimpleInterface(name, bases, attrs):

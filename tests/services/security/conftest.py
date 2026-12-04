@@ -1,13 +1,7 @@
-import os
-
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 TARGET_MODULE = "test_authentication.py"
-DB_URL = os.environ.get(
-    "TET_TEST_DB_URL",
-    "postgresql+psycopg2://test_tet:test_tet@localhost:5432/test_tet",
-)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -24,14 +18,13 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True, scope="session")
-def _cleanup_mfa_from_previous_runs():
+def _cleanup_mfa_from_previous_runs(database_url):
     """Remove MFA methods left over from a previous test run."""
-    engine = create_engine(DB_URL)
+    engine = create_engine(database_url)
     try:
-        with engine.connect() as conn:
-            conn.execute(text("DELETE FROM multi_factor_authentication_method"))
-            conn.commit()
-    except Exception:
-        pass  # Table doesn't exist yet (fresh CI database)
+        with engine.begin() as conn:
+            # A fresh database has no tables yet
+            if inspect(conn).has_table("multi_factor_authentication_method"):
+                conn.execute(text("DELETE FROM multi_factor_authentication_method"))
     finally:
         engine.dispose()

@@ -6,9 +6,10 @@ import typing as tp
 import requests
 from pyramid.httpexceptions import HTTPUnauthorized
 from pyramid.request import Request
-from pyramid_di import RequestScopedBaseService, autowired
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tet.services import RequestScopedBaseService, autowired
 from tet.security.config import (
     CookieAttributes,
     PasswordChangeData,
@@ -35,6 +36,9 @@ class TetAuthService(RequestScopedBaseService):
         )
         self.user_model: tp.Any = self.registry.tet_auth_user_model
         self.route_prefix: str = self.registry.tet_auth_route_prefix
+        self.pwned_passwords_api_url: tp.Optional[str] = (
+            self.registry.tet_auth_pwned_passwords_api_url
+        )
 
     @property
     def _cookie_path(self) -> str:
@@ -90,9 +94,18 @@ class TetAuthService(RequestScopedBaseService):
         return user.validate_password(password)
 
     def is_password_breached(self, password: str) -> bool:
-        sha1_hash = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+        # The breach check is opt-in: when no API URL was configured at setup
+        # time we skip it entirely rather than requiring an external service.
+        if not self.pwned_passwords_api_url:
+            return False
+
+        # The Pwned Passwords range API is keyed by SHA-1 (k-anonymity: only the
+        # first five hex digits are sent); the hash protects nothing here.
+        sha1_hash = (
+            hashlib.sha1(password.encode("utf-8"), usedforsecurity=False).hexdigest().upper()
+        )
         prefix, suffix = sha1_hash[:5], sha1_hash[5:]
-        url = f"{self.request.registry.settings['pwned_passwords_api_url']}{prefix}"
+        url = f"{self.pwned_passwords_api_url}{prefix}"
         try:
             response = requests.get(url, timeout=5)
             response.raise_for_status()
@@ -116,11 +129,9 @@ class TetAuthService(RequestScopedBaseService):
         return strength
 
     def get_current_user(self, user_id: tp.Any) -> tp.Optional[tp.Any]:
-        return (
-            self.db_session.query(self.user_model)
-            .filter(self.user_model.id == user_id)
-            .one_or_none()
-        )
+        return self.db_session.scalars(
+            select(self.user_model).where(self.user_model.id == user_id)
+        ).one_or_none()
 
     def change_password(self, payload: PasswordChangeData, user: tp.Any) -> bool:
         is_valid = self.password_change_validation(payload=payload, user=user)

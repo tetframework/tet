@@ -4,24 +4,29 @@ Testing
 
 Tet applications and the Tet framework itself are tested with `pytest
 <https://docs.pytest.org/>`_. This chapter documents the test layout actually
-used in this project (Tet 0.5.0, Python 3.8+), the fixtures that ship in
-``tests/conftest.py``, and practical patterns for testing your own Tet
-applications.
+used in this project (Python 3.10+), the fixtures of Tet's own suite, and
+practical patterns for testing your own Tet applications.
 
 Running the Tests
 =================
 
-Install Tet together with its test dependencies in editable mode and run
-``pytest``::
+Install Tet together with its test dependencies from the committed
+``uv.lock``, point ``TET_TEST_DB_URL`` at an empty PostgreSQL database, and
+run ``pytest``::
 
-    # Test dependencies only (pytest, pytest-cov)
-    pip install -e '.[test]'
+    # Test dependencies (the security extra, pytest, pytest-cov, WebTest, ...)
+    uv sync --locked --extra test
 
-    # Full development toolchain (pytest, pytest-cov, black, ruff, mypy)
-    pip install -e '.[dev]'
+    # Full development toolchain (the test dependencies plus ruff and mypy)
+    uv sync --locked --extra dev
+
+    export TET_TEST_DB_URL=postgresql+psycopg2://test_tet:PASSWORD@localhost:5432/test_tet
 
     # Run the whole suite
-    pytest
+    uv run --locked --extra test pytest
+
+Tests that need the database fail with a clear message when
+``TET_TEST_DB_URL`` is not set; the others still run.
 
 The project configures pytest in ``pyproject.toml`` under
 ``[tool.pytest.ini_options]``. The relevant settings are::
@@ -29,6 +34,8 @@ The project configures pytest in ``pyproject.toml`` under
     [tool.pytest.ini_options]
     testpaths = ["tests"]
     python_files = ["test_*.py", "*_test.py"]
+    # The tests import shared models and helpers as the "tests" package
+    pythonpath = ["."]
     addopts = "-ra -q --strict-markers"
     markers = [
         "slow: marks tests as slow (deselect with '-m \"not slow\"')",
@@ -63,13 +70,37 @@ Two markers are available:
 Coverage is available through ``pytest-cov`` (installed by both the ``test``
 and ``dev`` extras)::
 
-    pytest --cov=tet --cov-report=term-missing
+    uv run --locked pytest --cov=tet --cov-report=term-missing
 
-Built-in Fixtures
-=================
+Fixtures of Tet's Own Suite
+===========================
 
-The shared ``tests/conftest.py`` provides a small set of fixtures used
-throughout the suite. They are all function-scoped.
+Tet's ``tests/conftest.py`` builds a real application on PostgreSQL with
+``tet.security`` included, using the models in ``tests/models/accounts.py``:
+
+``database_url``
+  The value of ``TET_TEST_DB_URL`` (session-scoped).
+
+``db_engine``
+  An engine for that database, with the tables created.
+
+``pyramid_config``
+  A Configurator with ``tet.sqlalchemy.simple``, ``pyramid_tm`` and
+  ``tet.security.authentication`` set up; its ``jwk_resolver`` returns a key
+  generated per test session (the ``jwt_signing_key`` fixture).
+
+``pyramid_app`` and ``pyramid_request``
+  The WSGI application, and a request bound to it.
+
+``db_session``
+  The request's ``Session``, inside the request's transaction.
+
+Fixtures for Application Tests
+==============================
+
+Unit tests of an application's views and services rarely need a database.
+These fixtures make a good start for the application's own
+``tests/conftest.py``; the examples below use them:
 
 ``pyramid_config``
   A real :class:`pyramid.config.Configurator` with ``config.begin()`` already
@@ -85,23 +116,18 @@ throughout the suite. They are all function-scoped.
   ``dict``.
 
 ``mock_db_session``
-  A :class:`unittest.mock.Mock` with ``query``, ``add``, ``commit``,
-  ``rollback`` and ``flush`` attributes pre-created as mocks.
-
-``mock_model``
-  A :class:`unittest.mock.Mock` with ``__tablename__`` set to
-  ``"test_model"``.
-
-The actual definitions look like this:
+  A :class:`unittest.mock.Mock` with ``scalars``, ``execute``, ``get``,
+  ``add``, ``commit``, ``rollback`` and ``flush`` attributes pre-created as
+  mocks.
 
 .. code-block:: python
 
-    # tests/conftest.py
+    # tests/conftest.py of your application
     from unittest.mock import Mock
 
     import pytest
     from pyramid import testing
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     @pytest.fixture
@@ -122,7 +148,9 @@ The actual definitions look like this:
     @pytest.fixture
     def mock_db_session():
         session = Mock()
-        session.query = Mock()
+        session.scalars = Mock()
+        session.execute = Mock()
+        session.get = Mock()
         session.add = Mock()
         session.commit = Mock()
         session.rollback = Mock()
@@ -133,12 +161,11 @@ Testing ``includeme`` Functions
 ===============================
 
 Most Tet modules expose an ``includeme(config)`` entry point. The
-``pyramid_config`` fixture makes these easy to exercise. For example, the CSRF
-module sets ``require_csrf=True``:
+``pyramid_config`` fixture above makes these easy to exercise. For example, the
+CSRF module sets ``require_csrf=True``:
 
 .. code-block:: python
 
-    # tests/test_security_csrf.py
     from unittest.mock import Mock
 
     from tet.security.csrf import includeme
@@ -154,31 +181,40 @@ module sets ``require_csrf=True``:
 Testing Views
 =============
 
-Pyramid views can be called directly with a dummy request. Use the
-``pyramid_request`` fixture rather than constructing a request by hand:
+A view class can be instantiated directly with a dummy request and its view
+method called. Use the ``pyramid_request`` fixture rather than constructing a
+request by hand:
 
 .. code-block:: python
 
     # tests/test_views.py
-    from myapp.views import home_view
+    from myapp.views import HomeViews
 
 
     def test_home_view(pyramid_request):
-        response = home_view(pyramid_request)
+        response = HomeViews(pyramid_request).home()
         assert response["message"] == "Hello, World!"
 
-When a view reads JSON from the request body, use
-``pyramid_request_with_json`` and set the body content you need:
+Views are thin and delegate to services, so a view test replaces the
+``autowired`` service with a mock and checks the call. When a view reads JSON
+from the request body, use ``pyramid_request_with_json`` and set the body
+content you need:
 
 .. code-block:: python
 
-    def test_api_view(pyramid_request_with_json):
-        pyramid_request_with_json.json_body = {"name": "example"}
+    from unittest.mock import Mock
 
-        from myapp.views import create_view
+    from myapp.views import ParrotApiViews
 
-        result = create_view(pyramid_request_with_json)
-        assert result["created"] is True
+
+    def test_create_view(pyramid_request_with_json):
+        pyramid_request_with_json.json_body = {"name": "Polly"}
+        views = ParrotApiViews(pyramid_request_with_json)
+        views.parrots = Mock()  # replaces the autowired ParrotService
+
+        views.create()
+
+        views.parrots.create.assert_called_once_with(name="Polly")
 
 Testing the JSON Renderer
 =========================
@@ -187,8 +223,9 @@ Tet's JSON renderer lives in :mod:`tet.renderers.json`. The public surface is:
 
 ``construct_default_renderer(renderer_factory=JSON, **renderer_args)``
   Builds a Pyramid :class:`pyramid.renderers.JSON` renderer pre-loaded with
-  adapters for :class:`datetime.datetime`, :class:`datetime.date`, and (when
-  SQLAlchemy is installed) SQLAlchemy keyed tuples.
+  adapters for :class:`datetime.datetime`, :class:`datetime.date`,
+  :class:`uuid.UUID`, and SQLAlchemy result rows
+  (:class:`sqlalchemy.engine.Row`).
 
 ``hook_json_renderer(config, *, renderer, name="json")``
   Registers a renderer under a name and records it in the per-registry
@@ -305,50 +342,58 @@ The factory also converts :class:`sqlalchemy.orm.exc.MultipleResultsFound` and
 Testing with a Real Database
 ============================
 
-The built-in ``mock_db_session`` fixture is enough for unit tests that only
+The ``mock_db_session`` fixture above is enough for unit tests that only
 need to assert how a session is used. When you need real persistence, define
-your own SQLAlchemy fixtures in your application's ``conftest.py``:
+your own SQLAlchemy fixtures in your application's ``conftest.py``. Test
+against PostgreSQL, never SQLite: point ``TEST_DATABASE_URL`` at a throwaway
+database. Each test runs in a transaction that is rolled back afterwards;
+``create_savepoint`` lets the code under test call ``commit()`` without ending
+that outer transaction:
 
 .. code-block:: python
 
     # conftest.py (in your application)
+    import os
+
     import pytest
     from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.orm import Session
 
     from myapp.models import Base
 
 
     @pytest.fixture(scope="session")
     def engine():
-        return create_engine("sqlite:///:memory:")
-
-
-    @pytest.fixture(scope="session")
-    def tables(engine):
+        engine = create_engine(os.environ["TEST_DATABASE_URL"])
         Base.metadata.create_all(engine)
-        yield
+        yield engine
         Base.metadata.drop_all(engine)
+        engine.dispose()
 
 
     @pytest.fixture
-    def dbsession(engine, tables):
-        Session = sessionmaker(bind=engine)
-        session = Session()
-        yield session
-        session.rollback()
-        session.close()
+    def dbsession(engine):
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            session = Session(bind=connection, join_transaction_mode="create_savepoint")
+            yield session
+            session.close()
+            transaction.rollback()
 
 Integration Testing with WebTest
 ================================
 
 For full request/response cycles, build your WSGI application and wrap it in a
 `WebTest <https://docs.pylonsproject.org/projects/webtest/>`_ ``TestApp``.
-WebTest is not a dependency of Tet, so add it to your own test requirements.
+WebTest is not a dependency of Tet, so add it to your own test dependencies
+(``uv add --dev webtest``). The application reads its database URL from
+``DATABASE_URL``; point it at the test database while the app is built:
 
 .. code-block:: python
 
     # conftest.py (in your application)
+    import os
+
     import pytest
     from webtest import TestApp
 
@@ -357,8 +402,9 @@ WebTest is not a dependency of Tet, so add it to your own test requirements.
 
     @pytest.fixture(scope="session")
     def app():
-        settings = {"sqlalchemy.url": "sqlite:///:memory:"}
-        return TestApp(main({}, **settings))
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
+            yield TestApp(main({}))
 
 
     # test_integration.py
@@ -375,24 +421,25 @@ Mock Testing
 
 Use :mod:`unittest.mock` to isolate views and services from their
 dependencies. The ``mock_db_session`` fixture provides a ready-made mocked
-session:
+session; a service resolves its ``autowired(Session)`` through
+``request.find_service``, so stub that:
 
 .. code-block:: python
 
     from unittest.mock import Mock
 
+    from myapp.services import UserAccountService
 
-    def test_view_with_service(pyramid_request, mock_db_session):
-        mock_db_session.query.return_value.all.return_value = [
-            Mock(id=1, name="User 1"),
-            Mock(id=2, name="User 2"),
+
+    def test_service_lists_users(pyramid_request, mock_db_session):
+        mock_db_session.scalars.return_value.all.return_value = [
+            Mock(id=1, username="polly"),
+            Mock(id=2, username="joey"),
         ]
         pyramid_request.find_service = Mock(return_value=mock_db_session)
 
-        from myapp.views import user_list_view
-
-        result = user_list_view(pyramid_request)
-        assert len(result["users"]) == 2
+        users = UserAccountService(request=pyramid_request).list_all()
+        assert len(users) == 2
 
 Patch external calls at the point where they are used:
 
@@ -414,19 +461,24 @@ Patch external calls at the point where they are used:
 Test Organization
 =================
 
-The Tet test suite keeps a flat ``tests/`` directory whose module names mirror
-the package layout, for example::
+The Tet test suite keeps its tests in ``tests/`` at the repository root, with
+module names that mirror the package layout, for example::
 
     tests/
-    ├── conftest.py                      # Shared fixtures
+    ├── conftest.py                      # Shared fixtures (PostgreSQL app)
+    ├── models/
+    │   └── accounts.py                  # Models the security tests use
+    ├── services/
+    │   └── security/
+    │       ├── conftest.py
+    │       ├── test_authentication.py   # tests src/tet/security/authentication.py
+    │       └── test_auth_events.py
+    ├── test_public_api.py               # every public name still importable
     ├── test_renderers_json.py
-    ├── test_security_authorization.py
     ├── test_security_csrf.py
     ├── test_sqlalchemy_factory.py
-    ├── test_util_base64.py
-    ├── test_util_collections.py
-    ├── test_util_crypt.py
-    └── test_util_json.py
+    ├── test_util_clock.py
+    └── test_util_crypt.py
 
 Tests are grouped into classes (``class TestSomething:``) with descriptive
 method names. Because ``python_files`` is ``["test_*.py", "*_test.py"]``, both
@@ -435,8 +487,10 @@ method names. Because ``python_files`` is ``["test_*.py", "*_test.py"]``, both
 Continuous Integration
 ======================
 
-A minimal GitHub Actions workflow that installs the test extra and runs the
-suite across the supported Python versions:
+A minimal GitHub Actions workflow that installs the locked test
+dependencies and runs the suite against PostgreSQL across the supported
+Python versions. Every action is pinned to a full commit SHA, the tools and
+Python versions are exact, and the database image has a tag and a digest:
 
 .. code-block:: yaml
 
@@ -445,29 +499,53 @@ suite across the supported Python versions:
 
     on: [push, pull_request]
 
+    permissions:
+      contents: read
+
     jobs:
       test:
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04
         strategy:
           matrix:
-            python-version: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13']
+            python-version:
+              - "3.10.22"
+              - "3.11.18"
+              - "3.12.16"
+              - "3.13.18"
+              - "3.14.10"
+              - "3.15.2"
+        services:
+          postgres:
+            image: postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+            env:
+              POSTGRES_HOST_AUTH_METHOD: trust
+            ports:
+              - 5432:5432
+            options: >-
+              --health-cmd pg_isready
+              --health-interval 5s
+              --health-timeout 5s
+              --health-retries 10
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/postgres
 
         steps:
-          - uses: actions/checkout@v4
-          - uses: actions/setup-python@v5
+          - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
             with:
+              persist-credentials: false
+          - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+            with:
+              version: "0.13.9"
               python-version: ${{ matrix.python-version }}
-          - run: |
-              python -m pip install --upgrade pip
-              pip install -e '.[test]'
-          - run: pytest
+          - run: uv sync --locked --extra test
+          - run: uv run --locked pytest
 
 Best Practices
 ==============
 
-**Reuse the built-in fixtures**
-  Prefer ``pyramid_config``, ``pyramid_request`` and ``mock_db_session`` over
-  re-creating equivalents in every test module.
+**Share fixtures through conftest.py**
+  Define ``pyramid_config``, ``pyramid_request`` and ``mock_db_session`` once
+  in ``conftest.py`` rather than in every test module.
 
 **Respect strict markers**
   Only ``slow`` and ``integration`` are declared. With ``--strict-markers`` an
@@ -488,4 +566,5 @@ Best Practices
   this.
 
 **Measure coverage**
-  Use ``pytest --cov=tet`` (via ``pytest-cov``) to find untested code paths.
+  Use ``uv run --locked pytest --cov=tet`` (via ``pytest-cov``) to find
+  untested code paths.

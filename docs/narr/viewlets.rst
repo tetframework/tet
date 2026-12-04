@@ -44,6 +44,8 @@ of template variables:
 
     from tet.viewlet import viewlet
 
+    from myapp.services import PostService
+
 
     class MyViewlets:
         def __init__(self, request):
@@ -51,7 +53,8 @@ of template variables:
 
         @viewlet("myapp:templates/sidebar.tk")
         def sidebar(self):
-            return {"recent_posts": get_recent_posts(self.request)}
+            posts = self.request.find_service(PostService)
+            return {"recent_posts": posts.recent()}
 
         @viewlet("myapp:templates/user_card.tk")
         def user_card(self, user):

@@ -7,13 +7,16 @@ This tutorial will guide you through creating your first Tet application from sc
 Installation
 ============
 
-First, install Tet using pip::
+Create a project and add Tet to it with `uv <https://docs.astral.sh/uv/>`_::
 
-    pip install tet
+    uv init myapp
+    cd myapp
+    uv add tet tonnikala
 
-You'll also want to install Pyramid and other common dependencies::
-
-    pip install pyramid pyramid_di sqlalchemy
+Tet brings Pyramid, pyramid_di and SQLAlchemy with it. The Tonnikala template
+engine is a separate package; this tutorial includes ``ALL_FEATURES``, whose
+Tonnikala renderer needs it. ``uv add`` records each dependency in
+``pyproject.toml`` and pins it in ``uv.lock``.
 
 Creating Your First Application
 ===============================
@@ -60,19 +63,22 @@ Create a new directory for your project and add the following files:
 
 .. code-block:: python
 
-    from tet.config import application_factory, ALL_FEATURES
     from pyramid.response import Response
+    from tet.config import ALL_FEATURES, application_factory
+    from tet.view import ServiceViews, view_config
 
 
-    def hello_world(request):
-        return Response("Hello, Tet!")
+    class HomeViews(ServiceViews):
+        @view_config(route_name="home")
+        def hello_world(self):
+            return Response("Hello, Tet!")
 
-
-    def json_api(request):
-        return {
-            "message": "Hello from Tet API!",
-            "features": ["CSRF Protection", "Safe JSON", "Enhanced Auth"],
-        }
+        @view_config(route_name="api", renderer="json")
+        def json_api(self):
+            return {
+                "message": "Hello from Tet API!",
+                "features": ["CSRF Protection", "Safe JSON", "Enhanced Auth"],
+            }
 
 
     @application_factory(included_features=ALL_FEATURES)
@@ -82,49 +88,63 @@ Create a new directory for your project and add the following files:
         config.add_route("home", "/")
         config.add_route("api", "/api")
 
-        # Add views
-        config.add_view(hello_world, route_name="home")
-        config.add_view(json_api, route_name="api", renderer="json")
+        # Register the @view_config views in this module
+        config.scan()
 
 
     if __name__ == "__main__":
         from wsgiref.simple_server import make_server
 
         app = main({})  # Empty global_config
-        server = make_server("0.0.0.0", 6543, app)
+        # Listen on loopback only: a development server is not for the network
+        server = make_server("127.0.0.1", 6543, app)
         print("Server running on http://localhost:6543")
         server.serve_forever()
 
-Run your application::
+Views are methods of a ``ServiceViews`` class; ``config.scan()`` finds their
+``@view_config`` decorators. Run your application::
 
-    python app.py
+    uv run python app.py
 
 Visit http://localhost:6543 to see your application running!
 
 Adding Database Support
 =======================
 
-Let's enhance our application with database support using SQLAlchemy.
+Let's enhance our application with database support using SQLAlchemy and
+PostgreSQL. Add the PostgreSQL driver and Tet's ``sqlalchemy`` extra, which
+brings the transaction packages ``tet.sqlalchemy.simple`` uses. Point
+``DATABASE_URL`` at an existing PostgreSQL database, and generate a key for
+signing the session cookie, which holds the CSRF token::
+
+    uv add "tet[sqlalchemy]" "psycopg[binary]"
+    export DATABASE_URL=postgresql+psycopg://localhost/tutorial
+    export SESSION_SECRET="$(uv run python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 
 **models.py**
 
 .. code-block:: python
 
-    from sqlalchemy import Column, Integer, String, DateTime, create_engine
-    from sqlalchemy.ext.declarative import declarative_base
-    from sqlalchemy.orm import sessionmaker
     from datetime import datetime, timezone
 
-    Base = declarative_base()
+    from sqlalchemy import DateTime, MetaData, String
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+    from tet.sqlalchemy.simple import DEFAULT_NAMING_CONVENTION
 
 
-    class User(Base):
-        __tablename__ = "users"
+    class Base(DeclarativeBase):
+        metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
 
-        id = Column(Integer, primary_key=True)
-        name = Column(String(50), nullable=False)
-        email = Column(String(100), unique=True, nullable=False)
-        created = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    class UserAccount(Base):
+        __tablename__ = "user_account"
+
+        id: Mapped[int] = mapped_column(primary_key=True)
+        name: Mapped[str] = mapped_column(String(50))
+        email: Mapped[str] = mapped_column(String(100), unique=True)
+        created: Mapped[datetime] = mapped_column(
+            DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        )
 
         def __json__(self, request):
             """JSON serialization for Tet's JSON renderer."""
@@ -135,81 +155,120 @@ Let's enhance our application with database support using SQLAlchemy.
                 "created": self.created,  # Automatically converted by Tet
             }
 
+Table names are singular, named for what one row is; ``user`` itself is a
+reserved word in PostgreSQL, hence ``user_account``.
 
-    # Database setup
-    engine = create_engine("sqlite:///tutorial.db", echo=True)
+**create_tables.py**
+
+.. code-block:: python
+
+    import os
+
+    from sqlalchemy import create_engine
+
+    from models import Base
+
+    engine = create_engine(os.environ["DATABASE_URL"])
     Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine)
+
+Run it once with ``uv run python create_tables.py``. A real application manages
+its schema with Alembic migrations instead; see the :doc:`database_tutorial`.
+
+**services.py**
+
+The business logic lives in a service. Views stay thin: they read the request,
+call the service and return.
+
+.. code-block:: python
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from tet.services import RequestScopedBaseService, autowired, service
+
+    from models import UserAccount
+
+
+    @service()
+    class UserAccountService(RequestScopedBaseService):
+        # The request's database session, injected by Tet
+        db_session = autowired(Session)
+
+        def create(self, name, email):
+            user = UserAccount(name=name, email=email)
+            self.db_session.add(user)
+            self.db_session.flush()  # assigns user.id
+            return user
+
+        def list_all(self):
+            return self.db_session.scalars(select(UserAccount).order_by(UserAccount.id)).all()
 
 **Enhanced app.py**
 
 .. code-block:: python
 
-    from tet.config import application_factory, ALL_FEATURES
+    import os
+
     from pyramid.response import Response
-    from pyramid_di import autowired
-    from sqlalchemy.orm import Session
-    from models import User
+    from pyramid.session import SignedCookieSessionFactory
+    from tet.config import ALL_FEATURES, application_factory
+    from tet.services import autowired
+    from tet.view import ServiceViews, view_config
+
+    import models  # noqa: F401  (import every model before setup_sqlalchemy)
+    from services import UserAccountService
 
 
-    def hello_world(request):
-        return Response("Hello, Tet!")
+    class HomeViews(ServiceViews):
+        @view_config(route_name="home")
+        def hello_world(self):
+            return Response("Hello, Tet!")
 
 
-    class UserViews:
+    class UserAccountViews(ServiceViews):
         """User management views."""
 
-        # Database session automatically injected via pyramid_di
-        dbsession: Session = autowired()
+        users = autowired(UserAccountService)
 
-        def create_user(self, request):
-            # Use the autowired database session
-            # Transaction managed automatically by pyramid_tm
-
-            # Create a new user
-            user = User(name="John Doe", email="john@example.com")
-            self.dbsession.add(user)
-            # No need to commit - pyramid_tm handles transactions automatically
-
+        @view_config(route_name="create_user", request_method="POST", renderer="json")
+        def create_user(self):
+            data = self.request.json_body
+            user = self.users.create(name=data["name"], email=data["email"])
+            # No need to commit - pyramid_tm commits when the view returns
             return {"message": "User created", "user": user}
 
-        def list_users(self, request):
-            # Use the autowired database session
-            users = self.dbsession.query(User).all()
-            return {"users": users}
+        @view_config(route_name="list_users", renderer="json")
+        def list_users(self):
+            return {"users": self.users.list_all()}
 
 
     @application_factory(included_features=ALL_FEATURES)
     def main(config):
         """Tet application factory with database support."""
-        # Setup SQLAlchemy with automatic session management
+        # Request-scoped sessions, committed or rolled back by pyramid_tm
         config.include("tet.sqlalchemy.simple")
+        config.add_settings({"sqlalchemy.url": os.environ["DATABASE_URL"]})
         config.setup_sqlalchemy()
+
+        # The CSRF check of security.csrf keeps its token in the session
+        config.set_session_factory(
+            SignedCookieSessionFactory(os.environ["SESSION_SECRET"], httponly=True, samesite="Strict")
+        )
 
         # Routes
         config.add_route("home", "/")
         config.add_route("create_user", "/users/create")
         config.add_route("list_users", "/users")
 
-        # Views
-        config.add_view(hello_world, route_name="home")
-
-        # Register class-based views
-        user_views = UserViews()
-        config.add_view(
-            user_views.create_user,
-            route_name="create_user",
-            request_method="POST",
-            renderer="json",
-        )
-        config.add_view(user_views.list_users, route_name="list_users", renderer="json")
+        # Services need scan_services(); config.scan() registers only the views
+        config.scan_services("services")
+        config.scan()
 
 
     if __name__ == "__main__":
         from wsgiref.simple_server import make_server
 
         app = main({})
-        server = make_server("0.0.0.0", 6543, app)
+        server = make_server("127.0.0.1", 6543, app)
         print("Server running on http://localhost:6543")
         server.serve_forever()
 
@@ -220,37 +279,34 @@ Let's add some security features to our application.
 
 **Enhanced Views with CSRF Protection**
 
+The ``security.csrf`` feature checks the CSRF token of every POST before the
+view runs, and rejects a missing or wrong token with a 400 response. Clients
+send the token in the ``X-CSRF-Token`` header; the template below puts it in a
+``<meta>`` tag for them. The view itself only checks its input:
+
 .. code-block:: python
 
-    from pyramid.httpexceptions import HTTPForbidden
-    from pyramid.csrf import check_csrf_token
+    from pyramid.httpexceptions import HTTPBadRequest
+    from tet.services import autowired
+    from tet.view import ServiceViews, view_config
+
+    from services import UserAccountService
 
 
-    def secure_create_user(request):
-        # CSRF protection is automatically enabled
-        # This view will require CSRF token for POST requests
+    class UserAccountViews(ServiceViews):
+        users = autowired(UserAccountService)
 
-        try:
-            # Validate CSRF token (optional explicit check)
-            check_csrf_token(request)
-        except HTTPForbidden:
-            return {"error": "CSRF token missing or invalid"}
+        @view_config(route_name="create_user", request_method="POST", renderer="json")
+        def create_user(self):
+            # The CSRF token has already been checked at this point
+            name = self.request.json_body.get("name")
+            email = self.request.json_body.get("email")
 
-        session = request.find_service(name="dbsession")
+            if not name or not email:
+                raise HTTPBadRequest("Name and email are required")
 
-        # Get data from request
-        name = request.json_body.get("name")
-        email = request.json_body.get("email")
-
-        if not name or not email:
-            return {"error": "Name and email are required"}
-
-        # Create user
-        user = User(name=name, email=email)
-        session.add(user)
-        session.commit()
-
-        return {"message": "User created successfully", "user": user}
+            user = self.users.create(name=name, email=email)
+            return {"message": "User created successfully", "user": user}
 
 **Safe JSON for Frontend**
 
@@ -287,85 +343,98 @@ Create a template that safely embeds JSON:
 
 **Updated view**
 
+Add a ``users_page`` method to ``UserAccountViews``, and its route,
+``config.add_route("users_page", "/users/page")``, to ``main()``. Tonnikala
+looks templates up by the name as written, so the renderer names the module
+next to the ``templates`` directory: ``app:templates/users.tk``.
+
 .. code-block:: python
 
     from tet.util.json import js_safe_dumps
 
 
-    def users_page(request):
-        session = request.find_service(name="dbsession")
-        users = session.query(User).all()
+    class UserAccountViews(ServiceViews):
+        users = autowired(UserAccountService)
 
-        # Convert users to JSON-serializable format
-        users_data = [user.__json__(request) for user in users]
+        @view_config(route_name="users_page", renderer="app:templates/users.tk")
+        def users_page(self):
+            users = self.users.list_all()
 
-        # Safe JSON for template embedding
-        users_json = js_safe_dumps(users_data)
+            # Only the fields the page shows
+            users_data = [{"name": user.name, "email": user.email} for user in users]
 
-        return {"users_json": users_json}
+            # Safe JSON for template embedding
+            return {"users_json": js_safe_dumps(users_data)}
 
 Adding Testing
 ==============
 
-Let's add some tests for our application.
+Let's add some tests for our application. The logic is in the service, so
+test the service, against a PostgreSQL test database. Each test runs in a
+transaction that is rolled back afterwards.
 
 **test_app.py**
 
 .. code-block:: python
 
+    import os
+
     import pytest
     from pyramid.testing import DummyRequest
-    from models import User, Session, Base, engine
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from models import Base
+    from services import UserAccountService
+
+
+    @pytest.fixture(scope="session")
+    def engine():
+        """Engine for the test database, with the tables created."""
+        engine = create_engine(os.environ["TEST_DATABASE_URL"])
+        Base.metadata.create_all(engine)
+        yield engine
+        Base.metadata.drop_all(engine)
+        engine.dispose()
 
 
     @pytest.fixture
-    def dbsession():
-        """Create test database session."""
-        # Create all tables
-        Base.metadata.create_all(engine)
-        session = Session()
-        yield session
-        session.rollback()
-        session.close()
-        Base.metadata.drop_all(engine)
+    def db_session(engine):
+        """A session whose work is rolled back after each test."""
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            session = Session(bind=connection)
+            yield session
+            session.close()
+            transaction.rollback()
 
 
-    def test_create_user(dbsession):
-        from app import create_user
-
-        # Mock request with database session
-        request = DummyRequest()
-        request.find_service = lambda name: dbsession
-        request.json_body = {"name": "Test User", "email": "test@example.com"}
-
-        # Test the view
-        result = create_user(request)
-
-        assert result["message"] == "User created"
-        assert result["user"].name == "Test User"
+    @pytest.fixture
+    def users(db_session):
+        """UserAccountService using the test session."""
+        service = UserAccountService(request=DummyRequest())
+        service.db_session = db_session
+        return service
 
 
-    def test_list_users(dbsession):
-        from app import list_users
+    def test_create_user(users):
+        user = users.create(name="Test User", email="test@example.com")
 
-        # Create test data
-        user1 = User(name="User 1", email="user1@example.com")
-        user2 = User(name="User 2", email="user2@example.com")
-        dbsession.add_all([user1, user2])
-        dbsession.commit()
+        assert user.id is not None
+        assert user.name == "Test User"
 
-        # Mock request
-        request = DummyRequest()
-        request.find_service = lambda name: dbsession
 
-        # Test the view
-        result = list_users(request)
+    def test_list_users(users):
+        users.create(name="User 1", email="user1@example.com")
+        users.create(name="User 2", email="user2@example.com")
 
-        assert len(result["users"]) == 2
+        assert [user.name for user in users.list_all()] == ["User 1", "User 2"]
 
-Run the tests::
+Add pytest and run the tests against a separate, empty test database::
 
-    pytest test_app.py
+    uv add --dev pytest
+    export TEST_DATABASE_URL=postgresql+psycopg://localhost/tutorial_test
+    uv run pytest test_app.py
 
 Production Configuration
 ========================
@@ -377,19 +446,10 @@ For production deployment, create a proper configuration file.
 .. code-block:: ini
 
     [app:main]
-    use = egg:myapp
+    use = call:app:main
 
-    # Database configuration
-    sqlalchemy.url = postgresql://user:pass@localhost/myapp
-
-    # Session configuration
-    session.secret = your-very-secure-secret-key-here
-    session.secure = true
-    session.httponly = true
-    session.samesite = Strict
-
-    # Security settings
-    csrf.secret = another-secure-secret-for-csrf
+    # No database URL or secrets here: main() reads DATABASE_URL and
+    # SESSION_SECRET from the environment.
 
     # Logging
     [loggers]
@@ -423,8 +483,9 @@ For production deployment, create a proper configuration file.
 
 .. code-block:: python
 
-    from pyramid.paster import get_app, setup_logging
     import os
+
+    from pyramid.paster import get_app, setup_logging
 
     here = os.path.dirname(os.path.abspath(__file__))
     config_file = os.path.join(here, "production.ini")
@@ -432,10 +493,14 @@ For production deployment, create a proper configuration file.
     setup_logging(config_file)
     application = get_app(config_file, "main")
 
+Production is served over HTTPS, so also pass ``secure=True`` to
+``SignedCookieSessionFactory`` in ``main()``. Cookie flags are arguments of the
+session factory; Tet reads no ``session.*`` settings.
+
 Deploy with gunicorn::
 
-    pip install gunicorn
-    gunicorn --bind 0.0.0.0:8000 wsgi:application
+    uv add gunicorn
+    uv run gunicorn --bind 0.0.0.0:8000 wsgi:application
 
 Next Steps
 ==========
@@ -444,8 +509,8 @@ Congratulations! You've created a complete Tet application with:
 
 - Enhanced JSON rendering with automatic type conversion
 - CSRF protection for security
-- Database integration with SQLAlchemy
-- Request-scoped services with pyramid_di
+- Database integration with SQLAlchemy and PostgreSQL
+- Request-scoped services from ``tet.services``, with thin views
 - Safe JSON embedding for frontend integration
 - Basic testing setup
 

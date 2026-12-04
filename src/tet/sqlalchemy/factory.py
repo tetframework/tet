@@ -7,19 +7,24 @@ with SQLAlchemy models.
 Example
 -------
 
-Creating a root factory for users::
+Creating a root factory::
 
+    from sqlalchemy import select
     from sqlalchemy.orm import Session
     from tet.sqlalchemy.factory import SQLARootFactory
 
-    class UserFactory(SQLARootFactory):
+    class ParrotFactory(SQLARootFactory):
         def supplier(self, item):
             session = self.request.find_service(Session)
-            return session.query(User).filter(User.id == int(item)).one()
+            return session.scalars(select(Parrot).where(Parrot.name == item)).one()
 
-Using in route configuration::
+Using in route configuration. The pattern needs ``*traverse``: with a plain
+``{name}`` placeholder, traversal never calls ``supplier()``::
 
-    config.add_route("user", "/users/{id}", factory=UserFactory)
+    config.add_route("parrot", "/parrot/*traverse", factory=ParrotFactory)
+
+A view on that route gets the ``Parrot`` as its context. A name that matches
+no row raises ``KeyError`` in traversal, which ends as a 404.
 """
 
 from sqlalchemy.exc import DataError

@@ -16,16 +16,17 @@ Configure snippets path in your INI file::
 Create a snippet file ``snippets/create_user.py``::
 
     def run(username, email):
-        from myapp.models import User
-        session = env["request"].dbsession
-        user = User(username=username, email=email)
+        from sqlalchemy.orm import Session
+        from myapp.models import UserAccount
+        session = env["request"].find_service(Session)
+        user = UserAccount(username=username, email=email)
         session.add(user)
         return user
 
 Use in pshell::
 
     >>> snippets.create_user("john", "john@example.com")
-    <User: john>
+    <UserAccount: john>
 """
 
 import glob
@@ -43,7 +44,10 @@ class SnippetAccess:
 
         lcls = {}
         glbls = inspect.stack()[1][0].f_globals
-        exec(content, glbls, lcls)
+        # Running the developer's own snippet files (from the tet.snippets
+        # setting) inside pshell, which already runs arbitrary code, is the
+        # point of this helper.
+        exec(content, glbls, lcls)  # nosec B102
         return lcls["run"](*args, **kwargs)
 
     def __repr__(self):

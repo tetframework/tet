@@ -6,7 +6,35 @@ Tet provides enhanced SQLAlchemy integration with a custom traversal root
 factory, a simple session/transaction setup keyed on the ``pyramid_di``
 service registry, and a password-hashing mixin for user models.
 
-These features target Tet 0.5.0 and Python 3.8+.
+These features target Tet 0.6, SQLAlchemy 2.0 and Python 3.10+.
+``tet.sqlalchemy.simple`` also needs ``pyramid_tm`` and ``zope.sqlalchemy``;
+install them with Tet's ``sqlalchemy`` extra::
+
+    uv add "tet[sqlalchemy]"
+
+The examples on this page use this model, written in the SQLAlchemy 2.0
+declarative style. Table names are singular: a table is named for what one
+row is.
+
+.. code-block:: python
+
+    from sqlalchemy import MetaData, String
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+    from tet.sqlalchemy.simple import DEFAULT_NAMING_CONVENTION
+
+
+    class Base(DeclarativeBase):
+        # Alembic-friendly constraint names
+        metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
+
+
+    class Parrot(Base):
+        __tablename__ = "parrot"
+
+        id: Mapped[int] = mapped_column(primary_key=True)
+        name: Mapped[str] = mapped_column(String(100), unique=True)
+        species: Mapped[str] = mapped_column(String(100), default="Norwegian Blue")
+        alive: Mapped[bool]
 
 Root Factories
 ==============
@@ -23,15 +51,16 @@ request, which is stored as ``self.request``:
 
 .. code-block:: python
 
+    from sqlalchemy import select
     from sqlalchemy.orm import Session
     from tet.sqlalchemy.factory import SQLARootFactory
 
 
-    class UserFactory(SQLARootFactory):
+    class ParrotFactory(SQLARootFactory):
         def supplier(self, item):
             """Override this method to provide object lookup logic."""
             session = self.request.find_service(Session)
-            return session.query(User).filter(User.id == int(item)).one()
+            return session.scalars(select(Parrot).where(Parrot.name == item)).one()
 
 When ``supplier`` raises ``MultipleResultsFound``, ``NoResultFound``, or
 ``DataError``, ``SQLARootFactory.__getitem__`` re-raises it as
@@ -41,22 +70,27 @@ not need to catch these exceptions yourself.
 Using the Root Factory
 ----------------------
 
-Register your factory with a route (or as the global root factory):
+Register your factory with a route (or as the global root factory). A route
+pattern needs ``*traverse``: with a plain placeholder such as ``{name}``,
+Pyramid does not traverse, so ``supplier`` is never called and the context is
+the factory itself.
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     def main():
         with Configurator() as config:
             # As a per-route factory
-            config.add_route("user", "/users/{id}", factory=UserFactory)
+            config.add_route("parrot", "/parrot/*traverse", factory=ParrotFactory)
 
             # Or as the global traversal root factory
-            config.set_root_factory(UserFactory)
+            config.set_root_factory(ParrotFactory)
 
             return config.make_wsgi_app()
+
+A view on that route gets the ``Parrot`` as its context.
 
 Exception Handling
 ------------------
@@ -78,31 +112,38 @@ Advanced Root Factory Example
 
 A more sophisticated factory dispatching on the key shape. Note that you only
 need to handle exceptions that are *not* already mapped (for example
-``ValueError`` from ``int()``); the SQLAlchemy lookup exceptions are mapped for
-you:
+``ValueError`` from ``uuid.UUID()``); turn those into ``KeyError`` so a
+malformed key is a 404. The SQLAlchemy lookup exceptions are mapped for you:
 
 .. code-block:: python
 
     import re
+    import uuid
 
+    from sqlalchemy import select
     from sqlalchemy.orm import Session
     from tet.sqlalchemy.factory import SQLARootFactory
 
 
-    class ApplicationRoot(SQLARootFactory):
+    class ArticleRoot(SQLARootFactory):
         def supplier(self, item):
             session = self.request.find_service(Session)
 
-            if re.fullmatch(r"\d+", item):
+            if re.fullmatch(r"[0-9]+", item):
                 # Numeric primary key
-                return session.query(MyModel).filter_by(id=int(item)).one()
+                query = select(Article).where(Article.id == int(item))
+            elif re.fullmatch(r"[a-f0-9-]{36}", item):
+                # UUID; a malformed one becomes a 404
+                try:
+                    public_id = uuid.UUID(item)
+                except ValueError:
+                    raise KeyError(item) from None
+                query = select(Article).where(Article.public_id == public_id)
+            else:
+                # Fall back to slug lookup
+                query = select(Article).where(Article.slug == item)
 
-            if re.fullmatch(r"[a-f0-9-]{36}", item):
-                # UUID
-                return session.query(MyModel).filter_by(uuid=item).one()
-
-            # Fall back to slug lookup
-            return session.query(MyModel).filter_by(slug=item).one()
+            return session.scalars(query).one()
 
 Session Management
 ==================
@@ -117,15 +158,14 @@ Including ``tet.sqlalchemy.simple`` adds a ``setup_sqlalchemy`` directive and
 wires up dependency injection and transaction management. The ``includeme``
 performs an availability check for ``sqlalchemy`` (raising ``RuntimeError`` if
 it cannot be imported), includes ``pyramid_di`` and ``pyramid_tm``, and sets
-``tm.manager_hook`` to ``pyramid_tm.explicit_manager``:
+``tm.manager_hook`` to ``pyramid_tm.explicit_manager``. The database URL comes
+from the environment, never from an ``.ini`` file:
 
 .. code-block:: python
 
-    from tet.config import application_factory, ALL_FEATURES
-    from tet.sqlalchemy.simple import declarative_base
+    import os
 
-    # Create models using Tet's declarative base (Alembic-friendly naming)
-    Base = declarative_base()
+    from tet.config import application_factory, ALL_FEATURES
 
 
     @application_factory(included_features=ALL_FEATURES)
@@ -134,16 +174,21 @@ it cannot be imported), includes ``pyramid_di`` and ``pyramid_tm``, and sets
         # pyramid_di and pyramid_tm
         config.include("tet.sqlalchemy.simple")
 
+        config.add_settings({"sqlalchemy.url": os.environ["DATABASE_URL"]})
+
         # Build the engine from settings (sqlalchemy.* by default) and
         # register the request-scoped session service
         config.setup_sqlalchemy()
 
+        # Services are registered by scan_services(); scan() finds views
+        config.scan_services("myapp.services")
         config.scan()
 
-``declarative_base()`` accepts optional keyword-only ``metadata`` and
-``naming_convention`` arguments; by default it applies an Alembic-friendly
-``DEFAULT_NAMING_CONVENTION`` so autogenerated constraint names are stable
-across database backends.
+The ``Base`` class above uses ``DEFAULT_NAMING_CONVENTION``, an Alembic-friendly
+naming convention, so autogenerated constraint names (``pk_parrot``,
+``uq_parrot_name``) are stable across database backends.
+``tet.sqlalchemy.simple.declarative_base()``, which built a legacy base with
+the same convention, is deprecated; subclass ``DeclarativeBase`` instead.
 
 The ``setup_sqlalchemy`` Directive
 ----------------------------------
@@ -204,47 +249,51 @@ transaction manager yourself:
         dbsession = get_tm_session(session_factory, transaction.manager)
         # ... use dbsession ...
 
-Using Sessions in Views
------------------------
+Using the Session
+-----------------
 
 The session is registered as a ``pyramid_di`` service keyed on the
-``sqlalchemy.orm.Session`` type. Retrieve it with ``request.find_service``:
+``sqlalchemy.orm.Session`` type. Queries and writes belong in a service, which
+gets the session with ``autowired``:
 
 .. code-block:: python
 
-    from pyramid.view import view_config
+    from sqlalchemy import select
     from sqlalchemy.orm import Session
+    from tet.services import RequestScopedBaseService, autowired, service
 
 
-    @view_config(route_name="items", renderer="json")
-    def list_items(request):
-        session = request.find_service(Session)
-        items = session.query(MyModel).all()
-        return {"items": items}
-
-Because the service is registered with ``pyramid_di``, it can also be injected
-into a service or view class via ``autowired``:
-
-.. code-block:: python
-
-    from pyramid_di import autowired
-    from sqlalchemy.orm import Session
-
-
-    class ItemViews:
+    @service()
+    class ParrotService(RequestScopedBaseService):
         # Resolved from the request-scoped Session service
-        session: Session = autowired(Session)
+        db_session = autowired(Session)
 
-        def __init__(self, request):
-            self.request = request
+        def list_alive(self):
+            return self.db_session.scalars(select(Parrot).where(Parrot.alive)).all()
 
-        @view_config(route_name="items", renderer="json")
-        def list_items(self):
-            items = self.session.query(MyModel).all()
-            return {"items": items}
+Views stay thin and call the service:
+
+.. code-block:: python
+
+    from tet.services import autowired
+    from tet.view import ServiceViews, view_config
+
+
+    class ParrotViews(ServiceViews):
+        parrots = autowired(ParrotService)
+
+        @view_config(route_name="parrot_list", renderer="json")
+        def list_alive(self):
+            return {"parrots": self.parrots.list_alive()}
+
+Register services with ``config.scan_services("myapp.services")``; a plain
+``config.scan()`` does not register them. Where ``autowired`` is not available,
+such as in root factories and scripts, resolve the session with
+``request.find_service(Session)``.
 
 If you registered a named database (``setup_sqlalchemy(name="reports")``), pass
-the same name when resolving: ``request.find_service(Session, name="reports")``.
+the same name when resolving: ``autowired(Session, name="reports")`` or
+``request.find_service(Session, name="reports")``.
 
 Automatic Features
 ------------------
@@ -254,7 +303,7 @@ When you include ``tet.sqlalchemy.simple`` and call
 
 **Dependency Injection (pyramid_di)**
   The session is registered as a request-scoped service keyed on the
-  ``Session`` type, resolvable via ``find_service`` or ``autowired``.
+  ``Session`` type, resolvable via ``autowired`` or ``find_service``.
 
 **Transaction Management (pyramid_tm)**
   ``pyramid_tm`` is included and configured with the
@@ -269,7 +318,7 @@ Password Hashing
 ``tet.sqlalchemy.password`` provides ``UserPasswordMixin``, a mixin for user
 models that stores a hashed password and verifies plaintext against it. It
 delegates hashing and verification to ``tet.util.crypt`` (``crypt`` and
-``verify``).
+``verify``, using passlib's ``sha256_crypt``).
 
 The mixin defines a ``_password`` column (named ``password`` in the database,
 typed ``sqlalchemy.Unicode``, nullable) and exposes it through a ``password``
@@ -278,24 +327,22 @@ returns the stored hash.
 
 .. code-block:: python
 
-    from sqlalchemy import Column, Integer, String
-    from tet.sqlalchemy.simple import declarative_base
+    from sqlalchemy import String
+    from sqlalchemy.orm import Mapped, mapped_column
     from tet.sqlalchemy.password import UserPasswordMixin
 
-    Base = declarative_base()
 
+    class UserAccount(UserPasswordMixin, Base):
+        __tablename__ = "user_account"  # "user" is reserved in PostgreSQL
 
-    class User(UserPasswordMixin, Base):
-        __tablename__ = "users"
-
-        id = Column(Integer, primary_key=True)
-        username = Column(String(100), unique=True, nullable=False)
+        id: Mapped[int] = mapped_column(primary_key=True)
+        username: Mapped[str] = mapped_column(String(100), unique=True)
 
 Using the mixin:
 
 .. code-block:: python
 
-    user = User(username="john")
+    user = UserAccount(username="john")
     user.password = "secret123"  # hashed automatically on assignment
 
     user.password  # -> the stored hash, not the plaintext
@@ -319,19 +366,19 @@ Custom ``__json__`` Method
 
 .. code-block:: python
 
-    from sqlalchemy import Column, Integer, String, DateTime
-    from tet.sqlalchemy.simple import declarative_base
+    from datetime import datetime
 
-    Base = declarative_base()
+    from sqlalchemy import DateTime, String
+    from sqlalchemy.orm import Mapped, mapped_column
 
 
-    class User(Base):
-        __tablename__ = "users"
+    class UserAccount(Base):
+        __tablename__ = "user_account"
 
-        id = Column(Integer, primary_key=True)
-        name = Column(String(50))
-        email = Column(String(100))
-        created = Column(DateTime)
+        id: Mapped[int] = mapped_column(primary_key=True)
+        name: Mapped[str] = mapped_column(String(50))
+        email: Mapped[str] = mapped_column(String(100))
+        created: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
         def __json__(self, request):
             return {
@@ -346,10 +393,10 @@ JSON Adapter
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
-    def user_adapter(user, request):
+    def user_account_adapter(user, request):
         return {
             "id": user.id,
             "name": user.name,
@@ -361,27 +408,41 @@ JSON Adapter
     def main():
         with Configurator() as config:
             config.include("tet.renderers.json")
-            config.add_json_adapter(for_=User, adapter=user_adapter)
+            config.add_json_adapter(for_=UserAccount, adapter=user_account_adapter)
 
             return config.make_wsgi_app()
 
 Query Result Handling
 ---------------------
 
-Tet's JSON renderer also handles SQLAlchemy keyed-tuple query results, so
-column-projection queries can be returned directly:
+Tet's JSON renderer also handles SQLAlchemy result rows
+(``sqlalchemy.engine.Row``), rendering each as an object keyed by column
+label, so column-projection queries can be returned directly:
 
 .. code-block:: python
 
-    from pyramid.view import view_config
+    from sqlalchemy import select
     from sqlalchemy.orm import Session
+    from tet.services import RequestScopedBaseService, autowired, service
+    from tet.view import ServiceViews, view_config
 
 
-    @view_config(route_name="user_summary", renderer="json")
-    def user_summary(request):
-        session = request.find_service(Session)
-        results = session.query(User.name, User.email).all()
-        return {"users": results}
+    @service()
+    class UserAccountService(RequestScopedBaseService):
+        db_session = autowired(Session)
+
+        def summaries(self):
+            query = select(UserAccount.name, UserAccount.email)
+            return self.db_session.execute(query).all()
+
+
+    class UserAccountViews(ServiceViews):
+        users = autowired(UserAccountService)
+
+        @view_config(route_name="user_account_summary", renderer="json")
+        def summary(self):
+            # Each row renders as {"name": ..., "email": ...}
+            return {"users": self.users.summaries()}
 
 Testing with Databases
 ======================
@@ -389,37 +450,39 @@ Testing with Databases
 Testing Patterns
 ----------------
 
-Use pytest fixtures for database testing. Per project conventions, prefer a
-real PostgreSQL database (required for JSONB and other PostgreSQL-specific
-types) over SQLite:
+Use pytest fixtures for database testing against a real PostgreSQL database,
+never SQLite: applications depend on PostgreSQL behaviour and types such as
+JSONB. Point ``TEST_DATABASE_URL`` at a throwaway database. Each test runs in
+a transaction that is rolled back afterwards; ``create_savepoint`` lets the
+code under test call ``commit()`` without ending that outer transaction:
 
 .. code-block:: python
 
+    import os
+
     import pytest
     from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.orm import Session
     from myapp.models import Base
 
 
     @pytest.fixture(scope="session")
     def engine():
-        return create_engine("postgresql+psycopg://user:pass@localhost/test")
-
-
-    @pytest.fixture(scope="session")
-    def tables(engine):
+        engine = create_engine(os.environ["TEST_DATABASE_URL"])
         Base.metadata.create_all(engine)
-        yield
+        yield engine
         Base.metadata.drop_all(engine)
+        engine.dispose()
 
 
     @pytest.fixture
-    def dbsession(engine, tables):
-        Session = sessionmaker(bind=engine)
-        session = Session()
-        yield session
-        session.rollback()
-        session.close()
+    def dbsession(engine):
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            session = Session(bind=connection, join_transaction_mode="create_savepoint")
+            yield session
+            session.close()
+            transaction.rollback()
 
 Testing Root Factories
 ----------------------
@@ -431,39 +494,42 @@ mock ``find_service`` accordingly:
 
     import pytest
     from unittest.mock import Mock
-    from sqlalchemy.orm import Session
 
-    from myapp.models import MyModel
-    from myapp.root import MyRootFactory
+    from myapp.models import Parrot
+    from myapp.root import ParrotFactory
 
 
     def test_root_factory_success(dbsession):
-        obj = MyModel(name="test")
-        dbsession.add(obj)
+        parrot = Parrot(name="Polly", alive=False)
+        dbsession.add(parrot)
         dbsession.commit()
 
         request = Mock()
         request.find_service.return_value = dbsession
 
-        root = MyRootFactory(request)
-        assert root[str(obj.id)] == obj
+        root = ParrotFactory(request)
+        assert root["Polly"] == parrot
 
 
     def test_root_factory_not_found(dbsession):
         request = Mock()
         request.find_service.return_value = dbsession
 
-        root = MyRootFactory(request)
+        root = ParrotFactory(request)
         with pytest.raises(KeyError):
-            root["999999"]
+            root["Nobody"]
 
 Best Practices
 ==============
 
 **Use the Registered Session Service**
-  Resolve the session via ``request.find_service(Session)`` (or ``autowired``)
-  rather than creating ad-hoc sessions, so it participates in the request
-  transaction.
+  Get the session with ``autowired(Session)`` in services (or
+  ``request.find_service(Session)`` in root factories and scripts) rather than
+  creating ad-hoc sessions, so it participates in the request transaction.
+
+**Keep Views Thin**
+  Queries and writes belong in services; views read the request, call a
+  service and return.
 
 **Let the Factory Map Exceptions**
   Use ``SQLARootFactory`` and let it convert ``NoResultFound``,
@@ -474,11 +540,10 @@ Best Practices
 
 **Rely on pyramid_tm**
   Let ``pyramid_tm`` and ``zope.sqlalchemy`` manage commit/rollback; avoid
-  manual transaction control inside views.
+  manual transaction control inside views and services.
 
 **Test Database Code**
-  Use database fixtures with rollbacks; use PostgreSQL where the application
-  depends on PostgreSQL-specific types.
+  Test against PostgreSQL, never SQLite, with fixtures that roll back.
 
 Security Considerations
 =======================

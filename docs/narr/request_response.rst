@@ -106,7 +106,7 @@ Using the extended request in a view
 ------------------------------------
 
 Because the additions are plain request attributes, you use them directly
-on the ``request`` argument of any view. Enable the feature first - here via
+on ``self.request`` in any view class. Enable the feature first - here via
 Tet's feature-based configuration:
 
 .. code-block:: python
@@ -119,30 +119,30 @@ Tet's feature-based configuration:
         config.add_translation_dirs("myapp:locale")
         config.scan()
 
-Then call the request methods from a view callable:
+Then call the request methods from a view class:
 
 .. code-block:: python
 
-    from pyramid.view import view_config
+    from tet.view import ServiceViews, view_config
 
 
-    @view_config(route_name="hello", renderer="json")
-    def hello(request):
-        # request.translate was added by tet.i18n via add_request_method
-        return {"message": request.translate("Hello, World!")}
+    class GreetingViews(ServiceViews):
+        @view_config(route_name="hello", renderer="json")
+        def hello(self):
+            # request.translate was added by tet.i18n via add_request_method
+            return {"message": self.request.translate("Hello, World!")}
 
-
-    @view_config(route_name="cart", renderer="json")
-    def cart(request):
-        count = len(request.session.get("items", []))
-        # request.pluralize chooses singular/plural for the count
-        label = request.pluralize(
-            "${n} item",
-            "${n} items",
-            count,
-            mapping={"n": count},
-        )
-        return {"summary": label}
+        @view_config(route_name="cart", renderer="json")
+        def cart(self):
+            count = len(self.request.session.get("items", []))
+            # request.pluralize chooses singular/plural for the count
+            label = self.request.pluralize(
+                "${n} item",
+                "${n} items",
+                count,
+                mapping={"n": count},
+            )
+            return {"summary": label}
 
 The ``translate`` and ``pluralize`` callables accept keyword-only
 ``domain``, ``mapping`` and ``context`` arguments, matching the signatures
@@ -167,16 +167,17 @@ returning a renderer-friendly value, or by building a
 .. code-block:: python
 
     from tet.response import Response
-    from pyramid.view import view_config
+    from tet.view import ServiceViews, view_config
 
 
-    @view_config(route_name="ping")
-    def ping(request):
-        return Response(
-            body=b"pong",
-            content_type="text/plain",
-            charset="utf-8",
-        )
+    class PingViews(ServiceViews):
+        @view_config(route_name="ping")
+        def ping(self):
+            return Response(
+                body=b"pong",
+                content_type="text/plain",
+                charset="utf-8",
+            )
 
 You may also reach the per-request response object Pyramid creates as
 ``request.response`` and mutate it in place; nothing in Tet changes that
@@ -184,10 +185,11 @@ behaviour:
 
 .. code-block:: python
 
-    @view_config(route_name="download", renderer="json")
-    def download(request):
-        request.response.headers["Cache-Control"] = "no-store"
-        return {"ok": True}
+    class DownloadViews(ServiceViews):
+        @view_config(route_name="download", renderer="json")
+        def download(self):
+            self.request.response.headers["Cache-Control"] = "no-store"
+            return {"ok": True}
 
 Practical guidance
 ------------------
@@ -207,7 +209,7 @@ Practical guidance
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     def current_user(request):
@@ -223,7 +225,7 @@ See also
 
 - :doc:`i18n` - the i18n feature that adds ``request.translate``,
   ``request.pluralize`` and ``request.localize``.
-- :doc:`views` - writing view callables that receive the extended request
+- :doc:`views` - writing view classes that receive the extended request
   and return responses.
 - :doc:`configuration` - enabling features such as ``i18n`` through Tet's
   application factory.
