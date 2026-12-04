@@ -29,7 +29,7 @@ directly on the configurator:
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     def main(global_config, **settings):
@@ -74,23 +74,34 @@ template.
 
 .. code-block:: python
 
-    from pyramid.view import view_config
+    from tet.view import ServiceViews, view_config
 
 
-    @view_config(route_name="home", renderer="templates/home.tk")
-    def home(request):
-        return {"title": "Welcome", "name": "World"}
+    class HomeViews(ServiceViews):
+        @view_config(route_name="home", renderer="myapp:templates/home.tk")
+        def home(self):
+            return {"title": "Welcome", "name": "World"}
 
-The ``renderer`` value is resolved as a Pyramid asset specification. A bare
-path such as ``"templates/home.tk"`` is interpreted relative to the package the
-view is defined in. To reference a template in another package, use the fully
-qualified ``package:path`` form:
+Tonnikala looks the template up by the renderer name exactly as written. A
+``package:path`` asset specification, as above, names a file inside a Python
+package. A bare path such as ``"templates/home.tk"`` is *not* resolved relative
+to the view's package: Tonnikala finds it only under the directories listed in
+the ``tonnikala.search_paths`` setting or added with
+``config.add_tonnikala_search_paths()``:
 
 .. code-block:: python
 
-    @view_config(route_name="home", renderer="myapp:templates/home.tk")
-    def home(request):
-        return {"title": "Welcome", "name": "World"}
+    @application_factory(included_features=["renderers.tonnikala"])
+    def main(config):
+        config.add_tonnikala_search_paths("myapp:templates")
+        config.add_route("home", "/")
+        config.scan()
+
+
+    class HomeViews(ServiceViews):
+        @view_config(route_name="home", renderer="home.tk")
+        def home(self):
+            return {"title": "Welcome", "name": "World"}
 
 Inside the template, in addition to the keys you returned, the current
 ``request`` is always available, so you can reach request attributes like

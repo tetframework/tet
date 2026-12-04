@@ -53,7 +53,7 @@ Using Tonnikala templates::
     from tet.view import ServiceViews, view_config
 
     class HomeViews(ServiceViews):
-        @view_config(route_name="home", renderer="templates/home.tk")
+        @view_config(route_name="home", renderer="myapp:templates/home.tk")
         def home(self):
             return {"title": "Welcome", "name": "World"}
 

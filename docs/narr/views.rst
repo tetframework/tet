@@ -59,16 +59,20 @@ That means it accepts exactly the predicates and settings you already know:
 Tet owns the symbol and can extend it in the future without forcing you to
 change imports.
 
-A plain function view looks exactly like it does in Pyramid:
+Use it on the methods of a view class:
 
 .. code-block:: python
 
-    from tet.view import view_config
+    from tet.view import ServiceViews, view_config
 
 
-    @view_config(route_name="home", renderer="templates/home.tk")
-    def home_view(request):
-        return {"title": "Welcome to Tet"}
+    class HomeViews(ServiceViews):
+        @view_config(route_name="home", renderer="myapp:templates/home.tk")
+        def home(self):
+            return {"title": "Welcome to Tet"}
+
+Pyramid also accepts plain functions as views, but Tet applications write
+every view as a method of a :class:`~tet.view.ServiceViews` class (below).
 
 As always, the decorator only records configuration; it does nothing until a
 ``config.scan()`` picks it up via venusian. Make sure the package containing
@@ -93,12 +97,14 @@ request and also resolves the current context:
 In practice you subclass it, decorate methods with ``view_config``, and access
 ``self.request`` and ``self.context`` inside each method. Because the class is
 a request-scoped service, you can also declare injected dependencies the same
-way you would in any other ``pyramid_di`` service.
+way you would in any other service. Keep views thin: a view reads the
+request, calls a service and returns; queries and other business logic live
+in the service (see :doc:`services`).
 
 .. code-block:: python
 
+    from tet.services import autowired
     from tet.view import ServiceViews, view_config
-    from pyramid_di import autowired
 
 
     class UserViews(ServiceViews):
@@ -108,7 +114,7 @@ way you would in any other ``pyramid_di`` service.
         @view_config(route_name="users", renderer="json")
         def list_users(self):
             # self.request and self.context are available.
-            return {"users": self.user_service.all()}
+            return {"users": self.user_service.list_all()}
 
         @view_config(
             route_name="user",
@@ -116,7 +122,8 @@ way you would in any other ``pyramid_di`` service.
             request_method="GET",
         )
         def show_user(self):
-            user_id = self.request.matchdict["id"]
+            # The route pattern /users/{id:[0-9]+} guarantees int() succeeds.
+            user_id = int(self.request.matchdict["id"])
             return {"user": self.user_service.get(user_id)}
 
 When you decorate methods of a class with ``view_config``, Pyramid records the
@@ -127,18 +134,21 @@ method of the class:
 
 .. code-block:: python
 
+    from tet.services import autowired
     from tet.view import view_config, view_defaults, ServiceViews
 
 
     @view_defaults(route_name="account", renderer="json")
     class AccountViews(ServiceViews):
+        accounts = autowired(AccountService)
+
         @view_config(request_method="GET")
         def read(self):
             return {"id": self.context.id}
 
         @view_config(request_method="POST")
         def update(self):
-            self.context.update(self.request.json_body)
+            self.accounts.update(self.context, self.request.json_body)
             return {"status": "ok"}
 
 Why use ``ServiceViews`` over plain functions? You get a natural place to keep
@@ -261,7 +271,7 @@ Two behaviours are worth remembering:
             # Default view for this context: /articles/<id>/
             return {"article": self.__name__}
 
-        @expose(renderer="templates/comments.tk", request_method="GET")
+        @expose(renderer="myapp:templates/comments.tk", request_method="GET")
         def comments(self):
             # Named view: /articles/<id>/comments
             return {"comments": []}
@@ -275,14 +285,13 @@ Any extra keywords you give to ``expose`` (``renderer``, ``request_method``,
 Choosing between the styles
 ---------------------------
 
-- Reach for plain ``view_config`` functions for small, route-mapped endpoints.
-- Reach for ``ServiceViews`` when you want route-mapped views with injected
-  dependencies and shared per-request state -- this is the recommended default
-  for most Tet applications.
+- Use ``ServiceViews`` classes for route-mapped views with injected
+  dependencies and shared per-request state -- this is the default for Tet
+  applications.
 - Reach for ``BaseController`` plus ``expose`` when your application is
   traversal-oriented and you want the URL hierarchy to mirror an object tree.
 
-All three coexist in the same application; pick per feature, not per project.
+Both coexist in the same application; pick per feature, not per project.
 
 Registering and scanning
 ------------------------
@@ -292,14 +301,15 @@ minimal setup looks like:
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     def main(global_config, **settings):
         with Configurator(settings=settings) as config:
-            config.include("pyramid_di")  # required for ServiceViews
+            config.include("tet.services")  # required for ServiceViews
             config.add_route("users", "/users")
-            config.add_route("user", "/users/{id}")
+            config.add_route("user", "/users/{id:[0-9]+}")
+            config.scan_services("myapp.services")  # registers @service() classes
             config.scan("myapp.views")  # picks up view_config / expose
             return config.make_wsgi_app()
 

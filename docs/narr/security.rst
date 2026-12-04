@@ -16,7 +16,7 @@ To enable CSRF protection in your application:
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     def main():
@@ -89,7 +89,7 @@ Register your authorization policy with Tet:
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     def main():
@@ -122,21 +122,26 @@ The ``SQLARootFactory`` properly handles SQL exceptions and converts them to app
 
 .. code-block:: python
 
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
     from tet.sqlalchemy.factory import SQLARootFactory
-    from sqlalchemy.orm.exc import NoResultFound, MultipleResultsFound
-    from sqlalchemy.exc import DataError
 
 
-    class MyRootFactory(SQLARootFactory):
+    class ParrotFactory(SQLARootFactory):
         def supplier(self, item):
-            # Your logic to fetch objects by ID
-            session = self.request.dbsession
+            # Your logic to fetch objects by ID. A malformed ID is not a
+            # SQLAlchemy error, so turn it into a KeyError (a 404) yourself.
             try:
-                return session.query(MyModel).filter_by(id=item).one()
-            except (NoResultFound, MultipleResultsFound, DataError):
-                # These exceptions are automatically converted to KeyError
-                # which Pyramid translates to 404 Not Found
-                raise
+                parrot_id = int(item)
+            except ValueError:
+                raise KeyError(item) from None
+            session = self.request.find_service(Session)
+            # NoResultFound, MultipleResultsFound and DataError raised here
+            # are converted to KeyError, which Pyramid translates to 404
+            return session.scalars(select(Parrot).where(Parrot.id == parrot_id)).one()
+
+Register the factory on a route whose pattern ends in ``*traverse``
+(``/parrot/*traverse``); see :doc:`sqlalchemy`.
 
 Exception Handling
 ------------------
@@ -205,16 +210,23 @@ Security Considerations
 =======================
 
 **Session Security**
-  Configure secure session settings in production:
+  Tet does not read session settings from the ``.ini`` file. Pass the secret
+  and the cookie flags to the session factory yourself:
 
 .. code-block:: python
 
-    settings = {
-        "session.secret": "your-secret-key",
-        "session.secure": True,  # HTTPS only
-        "session.httponly": True,  # No JavaScript access
-        "session.samesite": "Strict",  # CSRF protection
-    }
+    import os
+
+    from pyramid.session import SignedCookieSessionFactory
+
+    config.set_session_factory(
+        SignedCookieSessionFactory(
+            os.environ["SESSION_SECRET"],
+            secure=True,  # HTTPS only
+            httponly=True,  # No JavaScript access
+            samesite="Strict",
+        )
+    )
 
 **HTTPS in Production**
   Always use HTTPS in production environments and configure appropriate security headers.
