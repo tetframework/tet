@@ -29,7 +29,11 @@ Unreleased
       only includes its ``AGENTS.md``.
     * ``tet.security`` (not yet released): ``TokenMixin``'s default table is
       ``token``, not ``tokens``; set ``__tablename__`` to keep the old name.
-      Queries use ``select()``. The ``security`` extra includes ``sqlalchemy``.
+      Queries use ``select()``. The ``security`` extra includes ``sqlalchemy``
+      and requires Pyramid 2.0. ``tet.security`` imports its token
+      authentication names on first access, so ``tet.security.csrf`` and
+      ``tet.security.authorization`` work again without the extra and on
+      Pyramid 1.9; ``compat.ACLHelper`` is ``None`` before Pyramid 2.0.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;
