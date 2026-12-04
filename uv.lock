@@ -3595,7 +3595,7 @@ docs = [
 requires-dist = [
     { name = "black", marker = "extra == 'dev'" },
     { name = "mypy", marker = "extra == 'dev'" },
-    { name = "passlib" },
+    { name = "passlib", specifier = ">=1.7" },
     { name = "pyramid", specifier = ">=1.9" },
     { name = "pyramid-di" },
     { name = "pyramid-tm", marker = "extra == 'sqlalchemy'", specifier = ">=2.0" },

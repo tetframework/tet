@@ -34,7 +34,7 @@ classifiers = [
 ]
 dependencies = [
     "pyramid>=1.9",
-    "passlib",
+    "passlib>=1.7",
     "sqlalchemy>=2.0",
     "pyramid_di",
 ]
