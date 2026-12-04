@@ -281,6 +281,8 @@ installed by the `docs` dependency group.
 Build with: `uv run --locked --group docs python -m sphinx docs docs/_build`.
 Python code blocks in the `.rst` docs must compile and be formatted:
 `tests/test_doc_examples.py` and the pre-commit hooks check them. The
-`autodoc-process-signature` hook in `conf.py` handles `pyramid_di`
-`reify_attr` descriptors so they render as typed attributes instead
-of raising warnings.
+`docs` group installs `tet[security]` so autodoc can import
+`tet.security`. The `autodoc-skip-member` hook in `conf.py` leaves out
+`autowired()` attributes (`pyramid_di.reify_attr`), which Sphinx would
+document as methods without a signature. The build has no warnings;
+keep it that way.

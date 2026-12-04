@@ -3,8 +3,6 @@
 
 ## 🔑 Auth Routes
 
----
-
 ### **Login**
 
 #### `POST /login`
@@ -265,8 +263,6 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 
 ## 🔐 Multifactor Authentication (MFA) Routes
 
----
-
 ### **Setup TOTP**
 
 #### `POST /mfa/app/setup`
@@ -421,5 +417,3 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 - `{hex-encoded token}`: the refresh token payload — an opaque hex string
   encoding the token id and a random 32-byte secret. It is **not** a machine or
   device identifier.
-
----

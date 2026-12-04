@@ -71,6 +71,8 @@ test = [
 
 [dependency-groups]
 docs = [
+    # autodoc imports tet.security, which needs the security extra
+    "tet[security]",
     "sphinx",
     "sphinx-rtd-theme",
     "myst-parser",

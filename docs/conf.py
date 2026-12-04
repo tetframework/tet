@@ -5,6 +5,8 @@ import os
 import re
 import sys
 
+from docutils import nodes, utils
+
 # Make the package importable for autodoc (src layout)
 sys.path.insert(0, os.path.abspath("../src"))
 
@@ -63,29 +65,27 @@ autodoc_default_options = {
 
 
 def autodoc_skip_member(app, what, name, obj, skip, options):
-    """Skip deprecated TetAppFactory class."""
-    if name == "TetAppFactory":
+    """Skip the deprecated TetAppFactory and ``autowired()`` dependencies.
+
+    ``autowired()`` returns a ``pyramid_di.reify_attr``, a non-data descriptor
+    wrapping a function. Sphinx documents it as a method and warns that it has
+    no signature, so leave the injected dependencies out of the API docs.
+    """
+    from pyramid_di import reify_attr
+
+    if name == "TetAppFactory" or isinstance(obj, reify_attr):
         return True
     return skip
 
 
-def autodoc_process_signature(app, what, name, obj, options, signature, return_annotation):
-    from pyramid_di import reify_attr
-
-    if isinstance(obj, reify_attr):
-        wrapped = obj.wrapped
-        annotations = getattr(wrapped, "__annotations__", {})
-        ret = annotations.get("return")
-        if ret:
-            type_name = getattr(ret, "__name__", None) or getattr(ret, "__qualname__", str(ret))
-            return ("", f" :class:`{type_name}`")
-        return ("", None)
-    return None
+def app_role(name, rawtext, text, lineno, inliner, options=None, content=None):
+    """Render ``:app:`Pyramid``` in docstrings inherited from Pyramid as text."""
+    return [nodes.inline(rawtext, utils.unescape(text))], []
 
 
 def setup(app):
     app.connect("autodoc-skip-member", autodoc_skip_member)
-    app.connect("autodoc-process-signature", autodoc_process_signature)
+    app.add_role("app", app_role)
 
 
 # -- Options for HTML output ----------------------------------------------

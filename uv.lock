@@ -2064,6 +2064,7 @@ docs = [
     { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*'" },
     { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
     { name = "sphinx-rtd-theme" },
+    { name = "tet", extra = ["security"] },
 ]
 
 [package.metadata]
@@ -2101,6 +2102,7 @@ docs = [
     { name = "myst-parser" },
     { name = "sphinx" },
     { name = "sphinx-rtd-theme" },
+    { name = "tet", extras = ["security"] },
 ]
 
 [[package]]
