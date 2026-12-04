@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from pyramid.request import Request
-from pyramid_di import RequestScopedBaseService, autowired
 
+from tet.services import RequestScopedBaseService, autowired
 from tet.security.config import UTC
 
 logger = logging.getLogger(__name__)

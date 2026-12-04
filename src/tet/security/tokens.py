@@ -9,10 +9,10 @@ from datetime import datetime, timedelta
 
 import jwt
 from pyramid.request import Request
-from pyramid_di import RequestScopedBaseService, autowired
 from sqlalchemy.orm import Session
-from sqlalchemy.sql import delete
+from sqlalchemy.sql import delete, select
 
+from tet.services import RequestScopedBaseService, autowired
 from tet.security.config import JWTRegisteredClaims, UTC, TOKEN_ID_BYTE_LENGTH
 
 logger = logging.getLogger(__name__)
@@ -100,11 +100,10 @@ class TetTokenService(RequestScopedBaseService):
 
         token_id = int.from_bytes(token_id_bytes, "little")
 
-        token_from_db = (
-            self.db_session.query(self.long_term_token_model)
-            .filter(self.long_term_token_model.id == token_id)
-            .one_or_none()
-        )
+        token_model = self.long_term_token_model
+        token_from_db = self.db_session.scalars(
+            select(token_model).where(token_model.id == token_id)
+        ).one_or_none()
 
         if not token_from_db:
             raise ValueError("Token not found")

@@ -11,10 +11,10 @@ from pyramid.httpexceptions import (
 )
 from pyramid.request import Request
 from pyramid.response import Response
-from pyramid_di import autowired
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from tet.services import autowired
 import tet.security.events as security_events
 from tet.security.config import (
     CookieAttributes,

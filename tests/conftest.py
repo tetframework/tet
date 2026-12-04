@@ -8,7 +8,7 @@ from pyramid.request import Request
 from pyramid.response import Response
 from tet.security.compat import Allow, Authenticated, Everyone, Deny
 from pyramid.testing import setUp, tearDown
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from tests.models.accounts import (
@@ -84,7 +84,7 @@ def login_callback(request: Request) -> AuthLoginResult:
     if not named_identity:
         return AuthLoginResult(user_id=None)
 
-    user: User = db_session.query(User).filter(User.email == named_identity).one_or_none()
+    user: User = db_session.scalars(select(User).where(User.email == named_identity)).one_or_none()
     if not user or not user.validate_password(payload.get("password", "")):
         return AuthLoginResult(
             user_id=None,

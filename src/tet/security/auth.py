@@ -6,9 +6,10 @@ import typing as tp
 import requests
 from pyramid.httpexceptions import HTTPUnauthorized
 from pyramid.request import Request
-from pyramid_di import RequestScopedBaseService, autowired
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tet.services import RequestScopedBaseService, autowired
 from tet.security.config import (
     CookieAttributes,
     PasswordChangeData,
@@ -124,11 +125,9 @@ class TetAuthService(RequestScopedBaseService):
         return strength
 
     def get_current_user(self, user_id: tp.Any) -> tp.Optional[tp.Any]:
-        return (
-            self.db_session.query(self.user_model)
-            .filter(self.user_model.id == user_id)
-            .one_or_none()
-        )
+        return self.db_session.scalars(
+            select(self.user_model).where(self.user_model.id == user_id)
+        ).one_or_none()
 
     def change_password(self, payload: PasswordChangeData, user: tp.Any) -> bool:
         is_valid = self.password_change_validation(payload=payload, user=user)

@@ -13,6 +13,7 @@ from pyramid.httpexceptions import (
     HTTPInternalServerError,
     HTTPUnauthorized,
 )
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from webtest import TestApp
@@ -50,7 +51,9 @@ def authentication_tokens(pyramid_test_app, capture_token, pyramid_request):
 
 
 def create_user(db_session: Session):
-    user = db_session.query(User).filter(User.email == "exampple2@invalid.invalid").one_or_none()
+    user = db_session.scalars(
+        select(User).where(User.email == "exampple2@invalid.invalid")
+    ).one_or_none()
     if user:
         # Always reset password to known state
         user.password = "1234@abcd"
@@ -73,7 +76,7 @@ def token_service(pyramid_request):
 
 def test_create_user(db_session, pyramid_test_app):
     default_user = create_user(db_session)
-    user = db_session.query(User).filter(User.id == default_user.id).first()
+    user = db_session.scalars(select(User).where(User.id == default_user.id)).first()
     assert user is not None
 
 
@@ -671,7 +674,11 @@ def mfa_service(pyramid_request):
 
 def _cleanup_mfa_methods(db_session, user_id):
     """Remove all MFA methods for a user to avoid unique constraint violations."""
-    db_session.query(MultiFactorAuthenticationMethod).filter_by(user_id=user_id).delete()
+    db_session.execute(
+        delete(MultiFactorAuthenticationMethod).where(
+            MultiFactorAuthenticationMethod.user_id == user_id
+        )
+    )
     db_session.flush()
 
 
@@ -1886,7 +1893,9 @@ def test_totp_replay_high_water_mark(mfa_service, db_session):
     # First use records the high-water mark (one row, created on demand).
     mfa_service._enforce_totp_replay(user.id, 1000)
     db_session.flush()
-    rows = db_session.query(TOTPReplayState).filter_by(user_id=user.id).all()
+    rows = db_session.scalars(
+        select(TOTPReplayState).where(TOTPReplayState.user_id == user.id)
+    ).all()
     assert len(rows) == 1
     assert rows[0].last_used_time_step == 1000
 
@@ -1901,7 +1910,9 @@ def test_totp_replay_high_water_mark(mfa_service, db_session):
     # Newer step — accepted, updated in place (still a single row).
     mfa_service._enforce_totp_replay(user.id, 1001)
     db_session.flush()
-    rows = db_session.query(TOTPReplayState).filter_by(user_id=user.id).all()
+    rows = db_session.scalars(
+        select(TOTPReplayState).where(TOTPReplayState.user_id == user.id)
+    ).all()
     assert len(rows) == 1
     assert rows[0].last_used_time_step == 1001
 

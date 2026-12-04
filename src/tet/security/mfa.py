@@ -14,9 +14,10 @@ from pyramid.httpexceptions import (
     HTTPInternalServerError,
 )
 from pyramid.request import Request
-from pyramid_di import RequestScopedBaseService, autowired
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from tet.services import RequestScopedBaseService, autowired
 import tet.security.events as security_events
 from tet.security.config import (
     CookieAttributes,
@@ -61,9 +62,12 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         """
         Disable a multifactor authentication method for a user.
         """
-        self.session.query(self.tet_multi_factor_auth_method_model).filter_by(
-            user_id=user_id, method_type=method_type.value
-        ).update({"is_active": False, "verified": False, "data": {}})
+        model = self.tet_multi_factor_auth_method_model
+        self.session.execute(
+            update(model)
+            .where(model.user_id == user_id, model.method_type == method_type.value)
+            .values(is_active=False, verified=False, data={})
+        )
 
     @staticmethod
     def verify_totp(secret: tp.Any, token: tp.Any) -> bool:
@@ -93,35 +97,31 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
             conditions.append(self.tet_multi_factor_auth_method_model.is_active == is_active)
         if verified:
             conditions.append(self.tet_multi_factor_auth_method_model.verified == verified)
-        query = self.session.query(self.tet_multi_factor_auth_method_model).filter(*conditions)
+        stmt = select(self.tet_multi_factor_auth_method_model).where(*conditions)
         if for_update:
-            query = query.with_for_update()
-        return query.one_or_none()
+            stmt = stmt.with_for_update()
+        return self.session.scalars(stmt).one_or_none()
 
     def get_active_methods_by_user_id(self, *, user_id: tp.Any):
         """
         Retrieve all multifactor authentication methods by user id.
         """
-        return (
-            self.session.query(self.tet_multi_factor_auth_method_model)
-            .filter_by(user_id=user_id, is_active=True, verified=True)
-            .all()
-        )
+        model = self.tet_multi_factor_auth_method_model
+        return self.session.scalars(
+            select(model).where(model.user_id == user_id, model.is_active, model.verified)
+        ).all()
 
     def is_totp_mfa_enabled(self, user_id: tp.Any = None) -> bool:
         """
         Check if multifactor authentication is enabled for the user.
         """
-        return (
-            self.session.query(self.tet_multi_factor_auth_method_model)
-            .filter(
-                self.tet_multi_factor_auth_method_model.user_id == user_id,
-                self.tet_multi_factor_auth_method_model.is_active,
-                self.tet_multi_factor_auth_method_model.verified,
-            )
-            .count()
-            > 0
+        model = self.tet_multi_factor_auth_method_model
+        active_count = self.session.scalar(
+            select(func.count())
+            .select_from(model)
+            .where(model.user_id == user_id, model.is_active, model.verified)
         )
+        return active_count > 0
 
     def handle_totp_verify(self, *, user_id: tp.Any, token: tp.Any) -> dict:
         try:
@@ -170,12 +170,9 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
             return
 
         model = self.totp_replay_state_model
-        state = (
-            self.session.query(model)
-            .filter(model.user_id == user_id)
-            .with_for_update()
-            .one_or_none()
-        )
+        state = self.session.scalars(
+            select(model).where(model.user_id == user_id).with_for_update()
+        ).one_or_none()
         if state is None:
             self.session.add(model(user_id=user_id, last_used_time_step=time_step))
             self.session.flush()

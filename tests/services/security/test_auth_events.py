@@ -7,6 +7,7 @@ import structlog
 from pyramid import testing
 from pyramid.events import subscriber
 from pyramid.httpexceptions import HTTPUnauthorized
+from sqlalchemy import select
 from webtest import TestApp
 
 from tests.models.accounts import User
@@ -148,7 +149,7 @@ DEFAULT_USER_PASSWORD = "1234@abcd"
 @pytest.fixture(autouse=True)
 def ensure_test_user(db_session):
     """Ensure the test user exists before any test in this module."""
-    user = db_session.query(User).filter(User.email == DEFAULT_USER_IDENTITY).one_or_none()
+    user = db_session.scalars(select(User).where(User.email == DEFAULT_USER_IDENTITY)).one_or_none()
     if not user:
         user = User(email=DEFAULT_USER_IDENTITY, name="example2", is_admin=True)
         user.password = DEFAULT_USER_PASSWORD
