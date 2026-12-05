@@ -4,6 +4,7 @@ import hmac
 import logging
 import secrets
 import typing as tp
+import uuid
 
 from datetime import datetime, timedelta
 
@@ -130,7 +131,9 @@ class TetTokenService(RequestScopedBaseService):
             raise ValueError("User ID is required")
 
         payload = dataclasses.replace(self.jwt_claims)
-        payload.user_id = user_id
+        # JSON has no UUID: the claim carries its string form, and
+        # user_id_from_claim() turns it back.
+        payload.user_id = str(user_id) if isinstance(user_id, uuid.UUID) else user_id
         payload.iat = utc_now()
         payload.exp = payload.iat + timedelta(minutes=self.jwt_expiration_mins)
         return jwt.encode(
@@ -165,6 +168,27 @@ class TetTokenService(RequestScopedBaseService):
             )
             return payload
         except jwt.InvalidTokenError:
+            return None
+
+    def user_id_from_claim(self, claim: tp.Any) -> tp.Any:
+        """Return the ``user_id`` claim of a JWT as the type of the user's key.
+
+        The claim of a UUID key is a string.  Compared with a ``uuid.UUID`` it
+        would never be equal, so an ownership check written as
+        ``record.owner_id == request.authenticated_userid`` would refuse every
+        owner.  Whether to convert is read from the token model's user column.
+        """
+        if not isinstance(claim, str):
+            return claim
+        try:
+            is_uuid = self._user_id_attribute.type.python_type is uuid.UUID
+        except NotImplementedError:
+            return claim
+        if not is_uuid:
+            return claim
+        try:
+            return uuid.UUID(claim)
+        except ValueError:
             return None
 
     def _current_token_or_none(self) -> tp.Any:
