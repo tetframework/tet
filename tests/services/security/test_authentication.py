@@ -1298,15 +1298,19 @@ def test_handle_totp_verify_generic_exception(mfa_service, db_session):
 
 
 def test_handle_totp_setup_generic_exception(mfa_service, db_session):
-    """Generic exception in handle_totp_setup should return error dict."""
+    """Generic exception in handle_totp_setup should raise, so that nothing is committed."""
     user = create_user(db_session)
     _cleanup_mfa_methods(db_session, user.id)
 
-    with patch.object(
-        TetMultiFactorAuthenticationService, "_create_totp_data", side_effect=RuntimeError("fail")
+    with (
+        patch.object(
+            TetMultiFactorAuthenticationService,
+            "_create_totp_data",
+            side_effect=RuntimeError("fail"),
+        ),
+        pytest.raises(HTTPInternalServerError),
     ):
-        result = mfa_service.handle_totp_setup(user=user, project_prefix="tet")
-    assert result["success"] is False
+        mfa_service.handle_totp_setup(user=user, project_prefix="tet")
 
 
 # --- View error path tests ---

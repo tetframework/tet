@@ -287,5 +287,9 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
             img_str = self.generate_qr_img(user=user, mfa_secret=mfa_secret, data=data)
             return {"secret": mfa_secret, "qr_code": f"data:image/svg+xml;base64,{img_str}"}
         except Exception as e:
+            # Raised, not answered with success=False: a returned body commits,
+            # and the pending secret would be replaced by one nobody was shown.
             logger.exception(e)
-            return dict(success=False, message="Error generating TOTP method")
+            raise HTTPInternalServerError(
+                json_body={"message": "Error generating TOTP method"}
+            ) from e

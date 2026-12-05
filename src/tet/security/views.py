@@ -30,8 +30,27 @@ from tet.security.rate_limit import TetRateLimitService
 
 logger = logging.getLogger(__name__)
 
+TRANSACTION_HEADER = "X-Tm"
+
+
+def _remove_transaction_header(request: Request, response: Response) -> None:
+    response.headers.pop(TRANSACTION_HEADER, None)
+
 
 class AuthViews:
+    """The auth views.
+
+    A view that fails *returns* its error response instead of raising it: the
+    failure is what an audit trail must record, and what the application's
+    subscribers and login callback wrote about it (an audit row, a
+    failed-attempt counter) is committed only when the view returns.
+
+    So each view does its own writes inside :meth:`_undoable`, which rolls them
+    back to a savepoint when the view fails, and answers through
+    :meth:`_failure`.  A failed request then commits the record of the failure
+    and nothing else.
+    """
+
     token_service: TetTokenService = autowired(TetTokenService)
     auth_service: TetAuthService = autowired(TetAuthService)
     multi_factor_auth_service: TetMultiFactorAuthenticationService = autowired(
@@ -61,6 +80,29 @@ class AuthViews:
             self.registry.tet_auth_login_rate_limit_window_seconds
         )
 
+    def _undoable(self) -> tp.ContextManager:
+        """Return a savepoint that takes the view's writes with it when the block raises.
+
+        Events fired inside the block belong to it: when a subscriber of the
+        success event fails, the change it was to record is undone too.
+        """
+        return self.db_session.begin_nested()
+
+    def _failure(self, response: Response) -> Response:
+        """Answer with *response* and commit what was recorded about the failure.
+
+        pyramid_tm commits when a view returns.  ``X-Tm: commit`` keeps that
+        true when the application vetoes commits on 4xx and 5xx responses
+        (``tm.commit_veto = pyramid_tm.default_commit_veto``); the header is
+        removed again before the response leaves the application.
+
+        Call this only once the view's own writes are rolled back, that is
+        outside :meth:`_undoable`.
+        """
+        response.headers[TRANSACTION_HEADER] = "commit"
+        self.request.add_response_callback(_remove_transaction_header)
+        return response
+
     def _require_authenticated_userid(self) -> tp.Any:
         user_id = self.request.authenticated_userid
         if user_id is None:
@@ -83,57 +125,60 @@ class AuthViews:
         totp_token = auth_result.totp_token
         response_payload: dict[str, tp.Any] = {"success": True}
 
+        # The login callback ran outside the savepoint: what it recorded about
+        # the attempt stays, whatever happens to the tokens below.
         try:
-            if user_id is None:
-                raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
+            with self._undoable():
+                if user_id is None:
+                    raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
 
-            if self.multi_factor_auth_service.is_totp_mfa_enabled(user_id):
-                if not totp_token:
-                    response_payload[auth_result.mfa_required_key] = True
-                    return response_payload
+                if self.multi_factor_auth_service.is_totp_mfa_enabled(user_id):
+                    if not totp_token:
+                        response_payload[auth_result.mfa_required_key] = True
+                        return response_payload
 
-                return self.multi_factor_auth_service.handle_totp_challenge(
-                    user_id=user_id,
-                    totp_token=totp_token,
+                    return self.multi_factor_auth_service.handle_totp_challenge(
+                        user_id=user_id,
+                        totp_token=totp_token,
+                        cookie_attributes=self.cookie_attributes,
+                    )
+
+                refresh_token = self.token_service.create_long_term_token(
+                    user_id=user_id, project_prefix=self.project_prefix
+                )
+                access_token = self.token_service.create_short_term_jwt(user_id)
+
+                self.auth_service.set_cookies(
                     cookie_attributes=self.cookie_attributes,
+                    refresh_token=refresh_token,
                 )
+                response_payload["access_token"] = access_token
+                response_payload["refresh_token"] = refresh_token
 
-            refresh_token = self.token_service.create_long_term_token(
-                user_id=user_id, project_prefix=self.project_prefix
-            )
-            access_token = self.token_service.create_short_term_jwt(user_id)
-
-            self.auth_service.set_cookies(
-                cookie_attributes=self.cookie_attributes,
-                refresh_token=refresh_token,
-            )
-            response_payload["access_token"] = access_token
-            response_payload["refresh_token"] = refresh_token
-
-            self.registry.notify(
-                security_events.AuthnLoginSuccess(
-                    request=self.request, named_identity=named_identity
+                self.registry.notify(
+                    security_events.AuthnLoginSuccess(
+                        request=self.request, named_identity=named_identity
+                    )
                 )
-            )
-            return response_payload
+                return response_payload
 
         except KeyError as e:
             self.registry.notify(
                 security_events.AuthnLoginFail(request=self.request, named_identity=named_identity)
             )
             logger.exception(f"Missing required field during login: {str(e)}")
-            return HTTPBadRequest(json_body={"message": "Missing required field."})
+            return self._failure(HTTPBadRequest(json_body={"message": "Missing required field."}))
         except HTTPException as e:
             self.registry.notify(
                 security_events.AuthnLoginFail(request=self.request, named_identity=named_identity)
             )
-            return e
+            return self._failure(e)
         except Exception as e:
             logger.exception(f"Error during login: {str(e)}")
             self.registry.notify(
                 security_events.AuthnLoginFail(request=self.request, named_identity=named_identity)
             )
-            return HTTPInternalServerError(json_body={"message": "Login failed"})
+            return self._failure(HTTPInternalServerError(json_body={"message": "Login failed"}))
 
     def mfa_verify(self) -> dict:
         """
@@ -174,21 +219,22 @@ class AuthViews:
     def change_password(self):
         user_id = None
         try:
-            user_id = self._require_authenticated_userid()
-            data = self.request.json_body
-            payload = PasswordChangeData(
-                current_password=data["currentPassword"],
-                new_password=data["newPassword"],
-            )
-            user = self.auth_service.get_current_user(user_id)
-            is_valid = self.auth_service.change_password(payload=payload, user=user)
-            self.token_service.delete_other_tokens(user=user)
-            self.registry.notify(
-                security_events.AuthnPasswordChange(
-                    request=self.request, authenticated_userid=user_id
+            with self._undoable():
+                user_id = self._require_authenticated_userid()
+                data = self.request.json_body
+                payload = PasswordChangeData(
+                    current_password=data["currentPassword"],
+                    new_password=data["newPassword"],
                 )
-            )
-            return {"success": is_valid}
+                user = self.auth_service.get_current_user(user_id)
+                is_valid = self.auth_service.change_password(payload=payload, user=user)
+                self.token_service.delete_other_tokens(user=user)
+                self.registry.notify(
+                    security_events.AuthnPasswordChange(
+                        request=self.request, authenticated_userid=user_id
+                    )
+                )
+                return {"success": is_valid}
         except ValueError as e:
             self.registry.notify(
                 security_events.AuthnPasswordChangeFail(
@@ -196,8 +242,10 @@ class AuthViews:
                 )
             )
             logger.error(f"Error while validating password change: {e}")
-            return HTTPForbidden(
-                json_body={"message": "Invalid password change request", "success": False}
+            return self._failure(
+                HTTPForbidden(
+                    json_body={"message": "Invalid password change request", "success": False}
+                )
             )
         except HTTPException as e:
             self.registry.notify(
@@ -205,7 +253,7 @@ class AuthViews:
                     request=self.request, authenticated_userid=user_id
                 )
             )
-            return e
+            return self._failure(e)
         except Exception as e:
             logger.exception(f"Error changing password: {e}")
             self.registry.notify(
@@ -213,33 +261,34 @@ class AuthViews:
                     request=self.request, authenticated_userid=user_id
                 )
             )
-            return HTTPForbidden(
-                json_body={"message": "Failed to change password", "success": False}
+            return self._failure(
+                HTTPForbidden(json_body={"message": "Failed to change password", "success": False})
             )
 
     def logout(self) -> tp.Union[tp.Dict[str, tp.Any], HTTPForbidden, Response]:
         user_id = None
         try:
-            user_id = self._require_authenticated_userid()
-            user = self.auth_service.get_current_user(user_id=user_id)
-            if not user:
-                raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
-            self.token_service.delete_token(user=user)
-            self.auth_service.delete_cookie(name=self.long_term_token_cookie_name)
-            self.registry.notify(
-                security_events.AuthnCurrentRefreshTokenRevoked(
-                    request=self.request, authenticated_userid=user_id
+            with self._undoable():
+                user_id = self._require_authenticated_userid()
+                user = self.auth_service.get_current_user(user_id=user_id)
+                if not user:
+                    raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
+                self.token_service.delete_token(user=user)
+                self.registry.notify(
+                    security_events.AuthnCurrentRefreshTokenRevoked(
+                        request=self.request, authenticated_userid=user_id
+                    )
                 )
-            )
-            self.registry.notify(
-                security_events.AuthnLogoutSuccess(request=self.request, user_id=user_id)
-            )
+                self.registry.notify(
+                    security_events.AuthnLogoutSuccess(request=self.request, user_id=user_id)
+                )
+            self.auth_service.forget_refresh_cookie(self.request.response)
             return {"success": True}
         except HTTPException as e:
             self.registry.notify(
                 security_events.AuthnLogoutFail(request=self.request, user_id=user_id)
             )
-            return e
+            return self._failure(e)
         except SQLAlchemyError as e:
             logger.exception(f"Database error during logout: {e}")
             self.registry.notify(
@@ -247,32 +296,37 @@ class AuthViews:
                     request=self.request, authenticated_userid=user_id
                 )
             )
-            return HTTPForbidden(json_body={"message": "Failed to logout", "success": False})
+            return self._failure(
+                HTTPForbidden(json_body={"message": "Failed to logout", "success": False})
+            )
         except Exception as e:
             logger.exception(f"Error logging out: {e}")
             self.registry.notify(
                 security_events.AuthnLogoutFail(request=self.request, user_id=user_id)
             )
-            return HTTPForbidden(json_body={"message": "Failed to logout", "success": False})
+            return self._failure(
+                HTTPForbidden(json_body={"message": "Failed to logout", "success": False})
+            )
 
     def disable_mfa_method(self):
         user_id = None
         mfa_method_type = None
         try:
-            user_id = self._require_authenticated_userid()
-            payload = self.request.json_body
-            mfa_method_type = MultiFactorAuthMethodType(payload["method_type"])
-            self.multi_factor_auth_service.disable_method(
-                user_id=user_id, method_type=mfa_method_type
-            )
-            self.registry.notify(
-                security_events.AuthnMfaMethodDisabled(
-                    request=self.request,
-                    authenticated_userid=user_id,
-                    method=mfa_method_type.value,
+            with self._undoable():
+                user_id = self._require_authenticated_userid()
+                payload = self.request.json_body
+                mfa_method_type = MultiFactorAuthMethodType(payload["method_type"])
+                self.multi_factor_auth_service.disable_method(
+                    user_id=user_id, method_type=mfa_method_type
                 )
-            )
-            return {"success": True}
+                self.registry.notify(
+                    security_events.AuthnMfaMethodDisabled(
+                        request=self.request,
+                        authenticated_userid=user_id,
+                        method=mfa_method_type.value,
+                    )
+                )
+                return {"success": True}
         except HTTPException as e:
             self.registry.notify(
                 security_events.AuthnMfaMethodDisableFail(
@@ -281,7 +335,7 @@ class AuthViews:
                     method=mfa_method_type.value if mfa_method_type else None,
                 )
             )
-            return e
+            return self._failure(e)
         except Exception as e:
             logger.exception(f"Error disabling MFA method: {e}")
             self.registry.notify(
@@ -291,30 +345,33 @@ class AuthViews:
                     method=mfa_method_type.value if mfa_method_type else None,
                 )
             )
-            return HTTPForbidden(json_body={"message": "Failed to disable MFA method"})
+            return self._failure(
+                HTTPForbidden(json_body={"message": "Failed to disable MFA method"})
+            )
 
     def revoke_other_tokens(self):
         user_id = None
         try:
-            user_id = self._require_authenticated_userid()
-            payload = self.request.json_body
-            user = self.auth_service.get_current_user(user_id=user_id)
-            if user is None:
-                raise HTTPUnauthorized(json_body={"message": "Unauthorized", "success": False})
+            with self._undoable():
+                user_id = self._require_authenticated_userid()
+                payload = self.request.json_body
+                user = self.auth_service.get_current_user(user_id=user_id)
+                if user is None:
+                    raise HTTPUnauthorized(json_body={"message": "Unauthorized", "success": False})
 
-            if not self.auth_service.verify_password(
-                user=user, password=payload.get("password", "")
-            ):
-                raise HTTPUnauthorized(json_body={"message": "Unauthorized", "success": False})
+                if not self.auth_service.verify_password(
+                    user=user, password=payload.get("password", "")
+                ):
+                    raise HTTPUnauthorized(json_body={"message": "Unauthorized", "success": False})
 
-            self.token_service.delete_other_tokens(user=user)
-            self.registry.notify(
-                security_events.AuthnRefreshTokensRevoked(
-                    request=self.request,
-                    authenticated_userid=user_id,
+                self.token_service.delete_other_tokens(user=user)
+                self.registry.notify(
+                    security_events.AuthnRefreshTokensRevoked(
+                        request=self.request,
+                        authenticated_userid=user_id,
+                    )
                 )
-            )
-            return {"success": True}
+                return {"success": True}
         except HTTPException as e:
             self.registry.notify(
                 security_events.AuthnRefreshTokenRevokeFail(
@@ -322,7 +379,7 @@ class AuthViews:
                     authenticated_userid=user_id,
                 )
             )
-            return e
+            return self._failure(e)
         except Exception as e:
             logger.exception(f"Error revoking other tokens: {e}")
             self.registry.notify(
@@ -331,8 +388,10 @@ class AuthViews:
                     authenticated_userid=user_id,
                 )
             )
-            return HTTPForbidden(
-                json_body={"message": "Failed to revoke other tokens", "success": False}
+            return self._failure(
+                HTTPForbidden(
+                    json_body={"message": "Failed to revoke other tokens", "success": False}
+                )
             )
 
     def get_mfa_methods(self) -> dict[str, tp.List[tp.Any]]:

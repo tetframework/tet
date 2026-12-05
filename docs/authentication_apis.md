@@ -144,6 +144,10 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
   "message": "<i18n translationKey for generic error message>"
 }
 ```
+A `401` for a refresh cookie that is not a valid token also deletes the cookie:
+```
+Set-Cookie: refresh-token=; Max-Age=0; Path=/api/auth/; expires="datetime"
+```
 
 ---
 
@@ -188,9 +192,13 @@ Set-Cookie: refresh-token=; Max-Age=0; Path=/api/auth/; expires="datetime"
 ### **Change Password**
 
 #### `POST /users/me/password`
-_Change password for authenticated user._
+_Change password for authenticated user, and end the user's other sessions._
 
 - **Permissions:** Authenticated user
+- The user's other refresh tokens are deleted with the change. The session of
+  the refresh-token cookie is spared; without a valid cookie every refresh
+  token of the user is deleted.
+- An error response means nothing changed: neither the password nor any token.
 
 ### Request:
 
@@ -230,6 +238,8 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 _Revoke all refresh tokens except the current session’s._
 
 - **Permissions:** Authenticated user
+- The current session is the one of the refresh-token cookie. Without a valid
+  cookie every refresh token of the user is deleted.
 
 ### Request:
 **Headers:**

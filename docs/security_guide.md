@@ -273,11 +273,60 @@ revoke) -- so in practice logging out needs both.
 
 3. **Token refresh** -- when the access token expires, the client calls
    `/token/refresh`.  The refresh token cookie is validated against the
-   database and a new access token is issued.
+   database and a new access token is issued.  A cookie that is not a valid
+   token (expired, revoked, garbled) is answered with `401` and a `Set-Cookie`
+   that deletes it.
 
 4. **Logout** -- `/logout` requires the access token (to identify the user) and
    the refresh cookie; it deletes that refresh token from the database and
    clears the cookie.
+
+5. **Password change** -- `/users/me/password` sets the new password and
+   deletes the user's other refresh tokens in one step, sparing the session
+   whose refresh cookie came with the request.  Without a valid refresh cookie
+   nothing says which session is the caller's, so *every* refresh token of the
+   user is deleted and the caller logs in again when the access token expires.
+   `DELETE /users/me/tokens/others` follows the same rule.
+
+
+## What a failed request commits
+
+A login with a wrong password is exactly what an audit trail must record, and
+an application usually records it in the database: a subscriber adds an audit
+row, the login callback increments a failed-attempt counter.  pyramid_tm
+commits when a view *returns* a response and rolls back when it *raises* one,
+so the auth views **return** their error responses.  Returning commits
+everything that is in the transaction, so each view takes care that the record
+of the failure is all there is:
+
+- **The view's own writes are undone first.**  Login, logout, password change,
+  token revocation and disabling MFA work inside a savepoint.  When one of them
+  fails -- the current password is wrong, signing the JWT raises, a subscriber
+  of the success event raises -- the savepoint is rolled back, the failure
+  event is fired, and only then is the error returned.  The transaction commits
+  what the login callback and the failure subscribers wrote, and nothing else:
+  no refresh token row, no new password, no deleted token.  The error response
+  is a new response, without the tokens or the `Set-Cookie` of the attempt.
+- **Success events are part of the change.**  A subscriber of
+  `AuthnLoginSuccess`, `AuthnPasswordChange` and the other success events runs
+  inside the savepoint.  What it writes is undone with the change, and if it
+  raises, the change is undone and the request fails: nothing changes without
+  its audit record.  A subscriber of a failure event that raises aborts the
+  whole request with a 500.
+- **A commit veto does not discard the record.**  With
+  `tm.commit_veto = pyramid_tm.default_commit_veto` pyramid_tm aborts on every
+  4xx and 5xx response.  The auth views mark the error responses they return
+  with `X-Tm: commit`, which that veto honours, and remove the header again
+  before the response is sent.
+- **Write through the request's session.**  The savepoint covers what goes
+  through the request's SQLAlchemy session, `autowired(Session)` in a service
+  or `request.find_service(Session)` in a callback or subscriber: both are the
+  same session.  A record that must survive even a 500 belongs on a connection
+  of its own, which is how the rate limiter counts attempts.
+
+The views that raise instead roll everything back, and fire no events: the
+`429` of the rate limiter, `/token/refresh` with an invalid token, and the MFA
+setup, verify and list views.
 
 
 ## Multi-factor authentication (TOTP)
