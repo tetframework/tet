@@ -1,8 +1,10 @@
 """Tests for the SQLAlchemy model helpers: the declarative base and the password mixin."""
 
+import dataclasses
+
 import pytest
 from sqlalchemy import MetaData, String, Unicode
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, MappedAsDataclass, mapped_column
 from tet.sqlalchemy.password import UserPasswordMixin
 from tet.sqlalchemy.simple import DEFAULT_NAMING_CONVENTION, declarative_base
 
@@ -76,3 +78,46 @@ class TestDeclarativeBase:
             base = declarative_base(naming_convention=convention)
 
         assert base.metadata.naming_convention["pk"] == "primary_%(table_name)s"
+
+
+class DataclassBase(MappedAsDataclass, DeclarativeBase):
+    pass
+
+
+class TestUserPasswordMixinOnDataclassModel:
+    """The mixin on a ``MappedAsDataclass`` model, which the mixin itself is not."""
+
+    @pytest.fixture(scope="class")
+    def model(self):
+        class DataclassUser(UserPasswordMixin, DataclassBase):
+            __tablename__ = "dataclass_user"
+
+            id: Mapped[int] = mapped_column(primary_key=True, init=False)
+            username: Mapped[str] = mapped_column(String(100))
+
+        return DataclassUser
+
+    def test_password_column(self, model):
+        column = model.__table__.c.password
+        assert isinstance(column.type, Unicode)
+        assert column.nullable
+
+    def test_hash_is_not_a_constructor_argument(self, model):
+        assert [field.name for field in dataclasses.fields(model)] == ["id", "username"]
+
+        user = model(username="praline")
+
+        assert user.password is None
+
+    def test_setting_password_hashes_it(self, model):
+        user = model(username="praline")
+        user.password = "secret123"
+
+        assert user.validate_password("secret123")
+        assert not user.validate_password("wrong")
+
+    def test_hash_is_not_in_repr(self, model):
+        user = model(username="praline")
+        user.password = "secret123"
+
+        assert user.password not in repr(user)
