@@ -24,9 +24,10 @@ Unreleased
       ``tet[sqlalchemy]`` where they need them.
     * Development: dependencies are locked in ``uv.lock`` with a two-week
       cooldown; CI, releases and Read the Docs install from it. GitHub Actions
-      and pre-commit hooks are pinned to commit SHAs. CI also runs on Python
-      3.15, and on the oldest supported Pyramid, 1.9.4. ``CLAUDE.md`` is
-      replaced by short ``AGENTS.md`` files.
+      and pre-commit hooks are pinned to commit SHAs, and Renovate keeps the
+      pins, the lock and the CI Python patch versions current, two weeks
+      behind. CI also runs on Python 3.15, and on the oldest supported Pyramid,
+      1.9.4. ``CLAUDE.md`` is replaced by short ``AGENTS.md`` files.
 
 
 2026-06-16  Antti Haapala  <antti.haapala@anttipatterns.com>
