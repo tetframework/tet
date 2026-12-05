@@ -24,16 +24,19 @@ Using the expose decorator with controllers::
         def profile(self):
             return {"user": "john"}
 
-Using ServiceViews for dependency injection::
+Using ServiceViews for dependency injection. Views stay thin; the work
+happens in services::
 
-    from tet.view import ServiceViews
-    from pyramid.view import view_config
+    from tet.services import autowired
+    from tet.view import ServiceViews, view_config
 
-    class UserViews(ServiceViews):
-        @view_config(route_name="users", renderer="json")
-        def list_users(self):
+    class ParrotViews(ServiceViews):
+        parrots = autowired(ParrotService)
+
+        @view_config(route_name="parrot_list", renderer="json")
+        def list_alive(self):
             # self.request and self.context are available
-            return {"users": []}
+            return {"parrots": self.parrots.list_alive()}
 """
 
 from inspect import isclass

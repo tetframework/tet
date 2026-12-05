@@ -56,6 +56,7 @@ pass the domain you want to use:
 
 .. code-block:: python
 
+    from tet.config import Configurator
     from tet.i18n import configure_i18n
 
 
@@ -110,12 +111,13 @@ request's localizer.
 
 .. code-block:: python
 
-    from pyramid.view import view_config
+    from tet.view import ServiceViews, view_config
 
 
-    @view_config(route_name="hello", renderer="json")
-    def hello(request):
-        return {"message": request.translate("Hello, World!")}
+    class HelloViews(ServiceViews):
+        @view_config(route_name="hello", renderer="json")
+        def hello(self):
+            return {"message": self.request.translate("Hello, World!")}
 
 The callable accepts keyword-only arguments for fine control:
 
@@ -150,17 +152,18 @@ translates the result:
 
 .. code-block:: python
 
-    @view_config(route_name="cart", renderer="json")
-    def cart(request):
-        count = len(request.cart)
-        return {
-            "summary": request.pluralize(
-                "%(num)d item in cart",
-                "%(num)d items in cart",
-                count,
-                mapping={"num": count},
-            ),
-        }
+    class CartViews(ServiceViews):
+        @view_config(route_name="cart", renderer="json")
+        def cart(self):
+            count = len(self.request.session.get("items", []))
+            return {
+                "summary": self.request.pluralize(
+                    "%(num)d item in cart",
+                    "%(num)d items in cart",
+                    count,
+                    mapping={"num": count},
+                ),
+            }
 
 The full signature is::
 
@@ -237,9 +240,13 @@ globals are available inside viewlet templates with no extra work:
     from tet.viewlet import viewlet
 
 
-    @viewlet("myapp:templates/sidebar.tk")
-    def sidebar(request):
-        return {"user": request.user}
+    class SidebarViewlets:
+        def __init__(self, request):
+            self.request = request
+
+        @viewlet("myapp:templates/sidebar.tk")
+        def sidebar(self):
+            return {"user": self.request.user}
 
 .. code-block:: html
 

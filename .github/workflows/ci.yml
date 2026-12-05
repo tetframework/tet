@@ -7,29 +7,57 @@ on:
   pull_request:
     branches: [master]
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         python-version:
-          - "3.8"
-          - "3.9"
-          - "3.10"
-          - "3.11"
-          - "3.12"
-          - "3.13"
-          - "3.14"
+          - "3.8.20"
+          - "3.9.25"
+          - "3.10.22"
+          - "3.11.18"
+          - "3.12.16"
+          - "3.13.18"
+          - "3.14.10"
+          - "3.15.2"
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - name: Set up uv and Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: pip install -e '.[dev]'
+        run: uv sync --locked --extra test
       - name: Run tests
-        run: pytest
+        run: uv run --locked --extra test pytest
+
+  # The lock tests Pyramid 2.1 (2.0.2 on Python < 3.10). pyproject.toml allows
+  # pyramid>=1.9, so also test the oldest supported release.
+  oldest-pyramid:
+    name: test (Python 3.8.20, Pyramid 1.9.4)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv and Python 3.8.20
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.8.20"
+      - name: Install dependencies
+        run: uv sync --locked --extra test
+      - name: Run tests with Pyramid 1.9.4
+        run: uv run --locked --extra test --with "pyramid==1.9.4" pytest
 
   # Publishing to PyPI is handled by release.yml (OIDC trusted publishing).

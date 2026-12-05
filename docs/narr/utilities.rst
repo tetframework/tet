@@ -218,10 +218,11 @@ A snippet file ``snippets/create_user.py`` looks like:
 .. code-block:: python
 
     def run(username, email):
-        from myapp.models import User
+        from sqlalchemy.orm import Session
+        from myapp.models import UserAccount
 
-        session = env["request"].dbsession
-        user = User(username=username, email=email)
+        session = env["request"].find_service(Session)
+        user = UserAccount(username=username, email=email)
         session.add(user)
         return user
 
