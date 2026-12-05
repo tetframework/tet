@@ -98,6 +98,12 @@ Unreleased
       cookies could not log out at all. New
       ``TetTokenService.find_token()``; ``delete_token()`` takes the stored
       token as ``token=``.
+    * ``tet.security`` (not yet released): the breached-password check no
+      longer logs the URL, which contains the SHA-1 prefix of the new
+      password, when the service is unavailable; a response that is not a
+      range no longer makes every password change fail; a padding entry with
+      count 0 is not a breach; and the current password and the length rules
+      are checked before anything is sent.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;
