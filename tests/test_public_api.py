@@ -211,6 +211,20 @@ def test_tet_security_models_exports():
         assert hasattr(mixin, "__tablename__"), f"{mixin.__name__} missing __tablename__"
 
 
+# ── tet.security.payload ────────────────────────────────────────────
+
+
+def test_tet_security_payload_exports():
+    from pyramid.httpexceptions import HTTPBadRequest
+
+    from tet.security.payload import bad_request, json_object, string_field
+
+    assert callable(json_object)
+    assert string_field({"name": "value"}, "name") == "value"
+    assert string_field({}, "name", required=False) is None
+    assert isinstance(bad_request("message"), HTTPBadRequest)
+
+
 # ── tet.security.config (dataclasses & enums) ───────────────────────
 
 

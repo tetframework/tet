@@ -104,6 +104,16 @@ Unreleased
       range no longer makes every password change fail; a padding entry with
       count 0 is not a breach; and the current password and the length rules
       are checked before anything is sent.
+    * ``tet.security`` (not yet released): a request body the auth views
+      cannot read is answered with 400 and a JSON ``message``: a body that is
+      empty, not JSON or not a JSON object, a required field that is missing,
+      a field that is not a string. These were 500s (``/mfa/app/verify``,
+      ``/mfa/app/setup``, a login callback reading ``request.json_body``) or
+      the 403 of a wrong password. New ``tet.security.payload`` has the
+      ``json_object()`` and ``string_field()`` the views use, for login
+      callbacks: the login view answers the ``HTTPBadRequest`` a callback
+      raises, and a JSON decoding error from it, with 400 and an
+      ``AuthnLoginFail`` event.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;

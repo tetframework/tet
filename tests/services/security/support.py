@@ -30,6 +30,7 @@ from tet.config import Configurator
 from tet.security.compat import Allow, Authenticated
 from tet.security.config import TOKEN_ID_BYTE_LENGTH, AuthLoginResult
 from tet.security.events import TetAuthEvent
+from tet.security.payload import json_object, string_field
 
 PROJECT_PREFIX = "tet"
 REFRESH_COOKIE_NAME = "refresh-token"
@@ -54,11 +55,12 @@ class RootFactory:
 
 def login_callback(request: Request) -> AuthLoginResult:
     """Check the password and record a failed attempt, as an application's callback does."""
-    payload = request.json_body
-    identity = payload.get("user_identity")
+    payload = json_object(request)
+    identity = string_field(payload, "user_identity")
+    password = string_field(payload, "password")
     session = request.find_service(Session)
     user = session.scalars(select(User).where(User.email == identity)).one_or_none()
-    if user is None or not user.validate_password(payload.get("password", "")):
+    if user is None or not user.validate_password(password):
         session.add(AuditEntry(event=FAILED_ATTEMPT, identity=identity))
         return AuthLoginResult(user_id=None, named_identity=identity)
     return AuthLoginResult(
