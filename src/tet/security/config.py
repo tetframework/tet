@@ -205,6 +205,17 @@ class ILoginCallback(tp.Protocol):
         pass
 
 
+class IClientAddressCallback(tp.Protocol):
+    """
+    Names the client a request comes from, for the login rate limit.
+
+    **Returns:** the client's address, or ``None`` when it is not known
+    """
+
+    def __call__(self, request: Request) -> tp.Optional[str]:
+        pass
+
+
 class ISecretCallback(tp.Protocol):
     """
     **Returns:** The secret key for JWT

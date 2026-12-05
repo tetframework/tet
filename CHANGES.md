@@ -61,6 +61,13 @@ Unreleased
       did not filter on ``False``. ``get_method()`` now filters on every value
       but ``None``. Add ``UniqueConstraint("user_id", "method_type")`` to the
       MFA method model, as the guide's example now does.
+    * ``tet.security`` (not yet released): the login rate limit counts an
+      attempt against ``request.remote_addr``, not ``request.client_addr``:
+      the latter is the first ``X-Forwarded-For`` entry, which the client
+      writes, so the limit could be reset with a header. Behind a reverse
+      proxy, have the WSGI server take the client address from the proxy or
+      pass the new ``client_address_callback`` to
+      ``set_token_authentication()``; otherwise all clients share one bucket.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;

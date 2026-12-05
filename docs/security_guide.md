@@ -374,11 +374,44 @@ staying out of the WAL means TOTP logins add no write-ahead-log traffic.
 ## Rate limiting
 
 Pass a `rate_limit_model` to `set_token_authentication` to enable login
-rate limiting.  The defaults are 10 attempts per IP address in a 5-minute
+rate limiting.  The defaults are 10 attempts per client address in a 5-minute
 window (configurable via `login_rate_limit_max_attempts` and
 `login_rate_limit_window_seconds`).
 
 When the limit is exceeded, the login endpoint returns `429 Too Many Requests`.
+
+### Which address an attempt counts against
+
+The address is `request.remote_addr`: the peer of the connection, as the WSGI
+server reports it.  It is never `request.client_addr`, which is the first entry
+of `X-Forwarded-For` -- a header the client writes, so a new value with every
+attempt would be a new bucket with every attempt.
+
+Behind a reverse proxy the peer is the proxy, and all clients would share one
+bucket: ten failed logins from anyone would lock everyone out for the window.
+So tell the application where the proxy puts the client's address, in one of
+two ways:
+
+- Have the WSGI server take it from the proxy.  With waitress, set
+  `trusted_proxy`, `trusted_proxy_count` and `trusted_proxy_headers`; it then
+  reports the client as `REMOTE_ADDR` and drops forwarding headers that did not
+  come from the proxy.
+- Or pass a `client_address_callback` that reads the header your proxy sets --
+  and overwrites, whatever the client sent:
+
+  ```python
+  def client_address(request):
+      return request.headers.get("X-Real-Ip")
+
+
+  config.set_token_authentication(
+      ...,
+      client_address_callback=client_address,
+  )
+  ```
+
+  The application must then be reachable only through that proxy: anyone who
+  can connect to it directly can write the header themselves.
 
 Rate limit records are written on a separate connection so they survive
 transaction rollbacks.  Call `TetRateLimitService.cleanup()` periodically to
@@ -399,10 +432,10 @@ log = logging.getLogger(__name__)
 
 
 def on_login_success(event):
-    log.info("Login: user=%s ip=%s", event.named_identity, event.request.client_addr)
+    log.info("Login: user=%s ip=%s", event.named_identity, event.request.remote_addr)
 
 def on_login_fail(event):
-    log.warning("Failed login: user=%s ip=%s", event.named_identity, event.request.client_addr)
+    log.warning("Failed login: user=%s ip=%s", event.named_identity, event.request.remote_addr)
 
 config.add_subscriber(on_login_success, AuthnLoginSuccess)
 config.add_subscriber(on_login_fail, AuthnLoginFail)
@@ -551,9 +584,10 @@ are required have no default:
 | `security_policy` | `TokenAuthenticationPolicy()` | The Pyramid security policy |
 | `totp_replay_state_model` | `None` | Model for TOTP replay protection -- one high-water-mark row per user (enables if set) |
 | `rate_limit_model` | `None` | Model for rate limiting (enables if set) |
-| `login_rate_limit_max_attempts` | `10` | Max login attempts per key in window |
+| `login_rate_limit_max_attempts` | `10` | Max login attempts per client address in window |
 | `login_rate_limit_window_seconds` | `300` | Rate limit window (seconds) |
 | `pwned_passwords_api_url` | `None` | HIBP range API URL (must end in `/`); `None` disables the breach check |
+| `client_address_callback` | `None` | Callable `(request) -> str | None` naming the client for the rate limit; `None` uses `request.remote_addr` |
 
 All parameters are validated when `set_token_authentication()` is called: a
 missing required model, an empty `project_prefix`, a non-callable

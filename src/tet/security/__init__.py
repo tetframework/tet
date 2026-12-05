@@ -23,6 +23,7 @@ _EXPORTS = {
     "NO_PERMISSION_REQUIRED": "tet.security.compat",
     "AuthLoginResult": "tet.security.config",
     "CookieAttributes": "tet.security.config",
+    "IClientAddressCallback": "tet.security.config",
     "ILoginCallback": "tet.security.config",
     "ISecretCallback": "tet.security.config",
     "JWTRegisteredClaims": "tet.security.config",
@@ -47,6 +48,7 @@ __all__ = [
     "AuthViews",
     "CookieAttributes",
     "Denied",
+    "IClientAddressCallback",
     "ILoginCallback",
     "ISecretCallback",
     "JWTRegisteredClaims",
@@ -85,6 +87,7 @@ if tp.TYPE_CHECKING:
     from tet.security.config import (
         AuthLoginResult,
         CookieAttributes,
+        IClientAddressCallback,
         ILoginCallback,
         ISecretCallback,
         JWTRegisteredClaims,
