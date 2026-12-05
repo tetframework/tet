@@ -151,6 +151,7 @@ class AuthViews:
                         user_id=user_id,
                         totp_token=totp_token,
                         cookie_attributes=self.cookie_attributes,
+                        named_identity=named_identity,
                     )
 
                 refresh_token = self.token_service.create_long_term_token(
