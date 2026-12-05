@@ -6,6 +6,11 @@ Unreleased
     * The default JSON renderer serializes SQLAlchemy ``Row`` objects (the old
       ``AbstractKeyedTuple`` adapter never loaded on SQLAlchemy 1.4 or later)
       and ``uuid.UUID``.
+    * A request has one SQLAlchemy session. ``request.find_service(Session)``
+      called where the request has a context (a view, a subscriber, a login
+      callback) returned a second session, on a second connection, next to the
+      one ``autowired(Session)`` gives services: two transactions that commit
+      one after the other and can block each other on the same row.
     * Requires SQLAlchemy 2.0. ``UserPasswordMixin`` uses ``mapped_column()``.
       ``tet.sqlalchemy.simple.declarative_base()`` is deprecated: subclass
       ``sqlalchemy.orm.DeclarativeBase`` with ``DEFAULT_NAMING_CONVENTION``.
