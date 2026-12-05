@@ -125,12 +125,13 @@ with the current request; you verify credentials and return an
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from tet.security.config import AuthLoginResult
+from tet.security.payload import json_object, string_field
 
 
 def login_callback(request):
-    body = request.json_body
-    email = body.get("user_identity", "")
-    password = body.get("password", "")
+    body = json_object(request)
+    email = string_field(body, "user_identity")
+    password = string_field(body, "password")
 
     session = request.find_service(Session)
     user = session.scalars(
@@ -164,6 +165,20 @@ a wrong password, with `401` and an `AuthnLoginFail` event.
 If MFA is enabled for the user, `tet.security` handles the challenge
 automatically -- you just need to pass through the `token` field from the
 request body.
+
+**Read the body with `json_object()` and `string_field()`.**
+`request.json_body` raises on a body that is not JSON, and otherwise returns
+whatever the client sent: a list, `null`, an object whose `password` is a
+number.  A callback that goes on to call `body.get(...)`, to compare the value
+in a query or to hash it fails with an error of its own, and the client gets a
+`500` for a request that was merely malformed.  The two functions raise
+`HTTPBadRequest` instead: for a body that is not a JSON object, and for a
+field that is missing or not a string (`required=False` allows a missing one).
+The login view answers that `HTTPBadRequest` with `400`, fires `AuthnLoginFail`
+without a named identity, and commits what the callback recorded, as it does
+for a wrong password.  A JSON decoding error escaping from a callback that
+still reads `request.json_body` is answered the same way; any other exception
+from the callback is a `500` that rolls everything back.
 
 ### 3. Provide a JWK resolver
 
@@ -364,6 +379,11 @@ of the failure is all there is:
 The views that raise instead roll everything back, and fire no events: the
 `429` of the rate limiter, `/token/refresh` with an invalid token, and the MFA
 setup, verify and list views.
+
+A request whose body cannot be read -- not JSON, not an object, a field
+missing or of the wrong type -- is answered with `400` in the same two ways:
+returned and recorded with the view's failure event by the views above that
+return their errors, raised by the others.
 
 
 ## Multi-factor authentication (TOTP)
