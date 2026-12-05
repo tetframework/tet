@@ -18,6 +18,7 @@ from webtest.response import TestResponse
 from tests.models.accounts import (
     AuditEntry,
     MultiFactorAuthenticationMethod,
+    OwnerToken,
     RateLimitAttempt,
     Token,
     TOTPReplayState,
@@ -140,6 +141,7 @@ def clear_audit_entries(engine: Engine) -> None:
 def delete_account(engine: Engine, account: Account) -> None:
     with Session(engine) as session, session.begin():
         session.execute(delete(Token).where(Token.user_id == account.id))
+        session.execute(delete(OwnerToken).where(OwnerToken.owner_id == account.id))
         session.execute(
             delete(MultiFactorAuthenticationMethod).where(
                 MultiFactorAuthenticationMethod.user_id == account.id

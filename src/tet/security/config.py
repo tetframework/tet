@@ -180,18 +180,24 @@ class AuthLoginResult:
         totp_token: Optional TOTP (Time-based One-Time Password) token for MFA.
         named_identity: Optional human/named identity (e.g., email or username).
         mfa_required_key: Key indicating if MFA is required.
-        success: Boolean indicating whether the login was successful.
+        success: ``False`` refuses the login even when ``user_id`` is set.
+
+    The login succeeds when ``user_id`` is set and ``success`` is not
+    ``False``.  Return ``success=False`` with the ``user_id`` for a user that
+    is known but may not log in (locked, not confirmed).  ``None``, the
+    default, and ``True`` leave the decision to ``user_id``; without a
+    ``user_id`` the login fails whatever ``success`` says.
     """
 
     user_id: tp.Any
     totp_token: tp.Optional[str] = None
     named_identity: tp.Optional[str] = None
     mfa_required_key: str = MFA_REQUIRED_KEY
-    success: bool = False
+    success: tp.Optional[bool] = None
 
     def __bool__(self) -> bool:
-        """Returns True if login was successful, otherwise False."""
-        return self.success
+        """Return True if the callback identified a user and did not refuse the login."""
+        return self.user_id is not None and self.success is not False
 
 
 class ILoginCallback(tp.Protocol):

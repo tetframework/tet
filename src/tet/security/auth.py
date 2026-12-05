@@ -56,6 +56,7 @@ class TetAuthService(RequestScopedBaseService):
         if cookie_attributes:
             cookie_attributes = dataclasses.replace(
                 cookie_attributes,
+                name=cookie_attributes.name or self.long_term_token_cookie_name,
                 value=refresh_token,
                 max_age=cookie_attributes.max_age or self.long_term_token_expiration_mins * 60,
             )

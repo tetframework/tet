@@ -139,7 +139,7 @@ class AuthViews:
         # the attempt stays, whatever happens to the tokens below.
         try:
             with self._undoable():
-                if user_id is None:
+                if not auth_result:
                     raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
 
                 if self.multi_factor_auth_service.is_totp_mfa_enabled(user_id):

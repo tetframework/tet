@@ -1,5 +1,6 @@
 import typing as tp
 
+import jwt
 from pyramid.config import Configurator
 from pyramid.exceptions import ConfigurationError
 from zope.interface import Interface
@@ -85,6 +86,8 @@ def _validate_token_authentication_params(
     security_policy: tp.Any,
     pwned_passwords_api_url: tp.Any,
     client_address_callback: tp.Any,
+    cookie_attributes: tp.Any,
+    long_term_token_cookie_name: tp.Any,
 ) -> None:
     """Validate ``set_token_authentication`` arguments at configuration time.
 
@@ -132,11 +135,38 @@ def _validate_token_authentication_params(
     if security_policy is None:
         raise ConfigurationError("set_token_authentication: security_policy must not be None")
 
-    if pwned_passwords_api_url is not None and (
-        not isinstance(pwned_passwords_api_url, str) or not pwned_passwords_api_url
-    ):
+    if jwt_algorithm.lower() == "none":
         raise ConfigurationError(
-            "set_token_authentication: pwned_passwords_api_url must be a non-empty string or None"
+            'set_token_authentication: jwt_algorithm "none" would issue unsigned tokens'
+        )
+    try:
+        jwt.get_algorithm_by_name(jwt_algorithm)
+    except NotImplementedError as e:
+        raise ConfigurationError(
+            f"set_token_authentication: jwt_algorithm {jwt_algorithm!r} is not available: {e}"
+        ) from e
+
+    if pwned_passwords_api_url is not None and (
+        not isinstance(pwned_passwords_api_url, str)
+        or not pwned_passwords_api_url.startswith("https://")
+        or not pwned_passwords_api_url.endswith("/")
+    ):
+        # The hash prefix is appended to the URL as it is, and it must not
+        # travel in the clear.
+        raise ConfigurationError(
+            "set_token_authentication: pwned_passwords_api_url must be None or an "
+            "https:// URL that ends in /"
+        )
+
+    if (
+        cookie_attributes is not None
+        and cookie_attributes.name is not None
+        and cookie_attributes.name != long_term_token_cookie_name
+    ):
+        # The cookie would be set under one name and read under the other.
+        raise ConfigurationError(
+            "set_token_authentication: cookie_attributes.name must be omitted or equal "
+            f"long_term_token_cookie_name ({long_term_token_cookie_name!r})"
         )
 
 
@@ -185,7 +215,8 @@ def set_token_authentication(
         long_term_token_header: The header name for the long-term token.
         long_term_token_cookie_name: Cookie name for the refresh token.
         jwt_claims: Default JWT registered claims to include in the token payload.
-        cookie_attributes: Optional cookie attributes for refresh token cookies.
+        cookie_attributes: Optional cookie attributes for refresh token cookies. Leave
+            ``name`` unset: the cookie is named ``long_term_token_cookie_name``.
         security_policy: A security policy instance to use for token authentication.
         totp_replay_state_model: Optional model for TOTP replay protection -- a single
             high-water-mark row per user (UNLOGGED table). Omit to disable.
@@ -223,6 +254,8 @@ def set_token_authentication(
         security_policy=security_policy,
         pwned_passwords_api_url=pwned_passwords_api_url,
         client_address_callback=client_address_callback,
+        cookie_attributes=cookie_attributes,
+        long_term_token_cookie_name=long_term_token_cookie_name,
     )
 
     def register():

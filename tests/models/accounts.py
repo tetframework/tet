@@ -35,6 +35,13 @@ class Token(TokenMixin, Base):
     user: Mapped[User] = relationship(backref="tokens")
 
 
+class OwnerToken(TokenMixin, Base):
+    """A token model whose user column is not called ``user_id``."""
+
+    __tablename__ = "owner_token"
+    owner_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+
+
 class MultiFactorAuthenticationMethod(MultiFactorAuthenticationMethodMixin, Base):
     __tablename__ = "multi_factor_authentication_method"
     user_id: Mapped[int] = mapped_column(ForeignKey(User.id))
@@ -68,6 +75,7 @@ class AuditEntry(Base):
 __all__ = [
     "AuditEntry",
     "Base",
+    "OwnerToken",
     "RateLimitAttempt",
     "TOTPReplayState",
     "Token",
