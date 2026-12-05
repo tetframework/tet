@@ -526,8 +526,14 @@ config.set_token_authentication(
 )
 ```
 
-If the API is unreachable the check **fails open** (the password is treated as
-not breached) so that an HIBP outage cannot block legitimate password changes.
+If the API is unreachable, or answers with something that is not a range (the
+login page of a proxy, an error body), the check **fails open**: the password
+is treated as not breached, so that an HIBP outage cannot block legitimate
+password changes.  The failure is logged as a warning with the kind of error
+only, never the URL: the URL contains the hash prefix of the new password.
+
+The new password is checked, and its hash prefix sent, only after the current
+password was verified and the length rules passed.
 
 
 ## Customising the security policy
