@@ -212,7 +212,8 @@ class AuthViews:
             logger.exception(f"Error verifying MFA: {e}")
             raise HTTPInternalServerError(json_body={"message": "Failed to verify MFA"}) from e
 
-    def refresh_token(self) -> tp.Union[tp.Dict[str, tp.Any], HTTPUnauthorized]:
+    def _presented_refresh_token(self) -> tp.Any:
+        """Return the refresh token of the request: the cookie, else the JSON body's."""
         refresh_token = self.request.cookies.get(self.long_term_token_cookie_name)
         if not refresh_token:
             try:
@@ -221,6 +222,10 @@ class AuthViews:
                 body = None
             if isinstance(body, dict):
                 refresh_token = body.get("refresh_token")
+        return refresh_token
+
+    def refresh_token(self) -> tp.Union[tp.Dict[str, tp.Any], HTTPUnauthorized]:
+        refresh_token = self._presented_refresh_token()
         if not refresh_token:
             raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
 
@@ -280,11 +285,15 @@ class AuthViews:
         user_id = None
         try:
             with self._undoable():
-                user_id = self._require_authenticated_userid()
-                user = self.auth_service.get_current_user(user_id=user_id)
-                if not user:
-                    raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
-                self.token_service.delete_token(user=user)
+                # The refresh token is the credential of a logout: it names the
+                # session, and holding it is all the right needed to end it.
+                # The access token may well have expired by now.
+                user_id = self.request.authenticated_userid
+                token = self.token_service.find_token(self._presented_refresh_token())
+                if token is None:
+                    raise self._nothing_to_log_out(user_id)
+                user_id = getattr(token, self.token_service.user_id_column)
+                self.token_service.delete_token(token=token)
                 self.registry.notify(
                     security_events.AuthnCurrentRefreshTokenRevoked(
                         request=self.request, authenticated_userid=user_id
@@ -318,6 +327,16 @@ class AuthViews:
             return self._failure(
                 HTTPForbidden(json_body={"message": "Failed to logout", "success": False})
             )
+
+    def _nothing_to_log_out(self, user_id: tp.Any) -> HTTPException:
+        """Build the error of a logout that presented no valid refresh token."""
+        if user_id is None:
+            error = HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
+        else:
+            error = HTTPForbidden(json_body={"message": "Failed to logout", "success": False})
+        if self.long_term_token_cookie_name in self.request.cookies:
+            self.auth_service.forget_refresh_cookie(error)
+        return error
 
     def disable_mfa_method(self):
         user_id = None
