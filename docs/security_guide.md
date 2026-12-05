@@ -28,7 +28,7 @@ columns.  The examples use SQLAlchemy 2.0 typed declarative
 word in PostgreSQL, hence `user_account`.
 
 ```python
-from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy import ForeignKey, MetaData, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from tet.security.models import (
@@ -58,6 +58,10 @@ class Token(TokenMixin, Base):
 
 class MultiFactorAuthMethod(MultiFactorAuthenticationMethodMixin, Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+
+    # One method of each type per user: two setups racing each other must not
+    # leave two rows, which every later lookup would trip over.
+    __table_args__ = (UniqueConstraint("user_id", "method_type"),)
 
 
 class TOTPReplayState(TOTPReplayStateMixin, Base):
@@ -343,6 +347,15 @@ TOTP support is built in.  The flow from the client's perspective:
 3. **Login with MFA** -- when a user with an active TOTP method logs in, the
    first `/login` call returns `{"mfa_required": true}`.  The client then
    re-sends the login request with the `token` field included.
+
+4. **Disable or replace** -- `POST /mfa/app/disable` with
+   `{"method_type": "totp", "password": "<the user's password>"}`.  An access
+   token alone cannot remove the second factor: a stolen token would otherwise
+   be enough to lock the user out or to weaken the account.  For the same
+   reason `/mfa/app/setup` answers `409 Conflict` while a method is active; to
+   replace an authenticator, disable the method first, then set it up again.
+   Until it is verified, a setup can be repeated: each call replaces the
+   pending secret.
 
 ### Replay protection
 

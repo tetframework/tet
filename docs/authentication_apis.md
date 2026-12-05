@@ -279,6 +279,9 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 _Retrieve QR code and secret for TOTP setup._
 
 - **Permissions:** Authenticated user
+- Answers `409 Conflict` while the user has an active TOTP method: disable it
+  first. Repeating the call before the method is verified replaces the pending
+  secret.
 
 ### Request:
 **Headers:**
@@ -386,7 +389,8 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 #### `POST /mfa/app/disable`
 _Disable the current MFA method._
 
-- **Permissions:** Authenticated user
+- **Permissions:** Authenticated user, and the user's password in the payload.
+  A missing or wrong password is answered with `403`.
 
 ### Request:
 **Headers:**
@@ -400,7 +404,8 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 **Payload:**
 ```json
 {
-  "method_type": "totp"
+  "method_type": "totp",
+  "password": "<user password>"
 }
 ```
 ### Return:
