@@ -1,7 +1,7 @@
 repos:
   # Python formatting and linting
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 36b36942c52d8ce8ae6314461f2d86b1fda158e3  # v0.9.3
+    rev: 36b36942c52d8ce8ae6314461f2d86b1fda158e3  # frozen: v0.9.3
     hooks:
       - id: ruff
         args: [--fix]
@@ -9,9 +9,11 @@ repos:
 
   # reStructuredText checking
   - repo: https://github.com/rstcheck/rstcheck
-    rev: 77490ffa33bfc0928975ae3cf904219903db755d  # v6.2.5
+    rev: 77490ffa33bfc0928975ae3cf904219903db755d  # frozen: v6.2.5
     hooks:
       - id: rstcheck
+        # Explicit so Renovate updates additional_dependencies.
+        language: python
         # The packages of the rstcheck[sphinx,toml] extras. Naming rstcheck itself
         # conflicts: the tagless SHA checkout builds as version 0.1.dev1.
         additional_dependencies: ['sphinx==8.1.3', 'tomli==2.5.0']
@@ -36,7 +38,7 @@ repos:
 
   # General file checks
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: c4a0b883114b00d8d76b479c820ce7950211c99b  # v4.5.0
+    rev: c4a0b883114b00d8d76b479c820ce7950211c99b  # frozen: v4.5.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer

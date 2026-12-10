@@ -44,7 +44,12 @@ class UserPasswordMixin:
     and a :meth:`validate_password` method for verification.
     """
 
-    _password: orm.Mapped[str | None] = orm.mapped_column("password", sa.Unicode)
+    # Deliberately without a ``Mapped[...]`` annotation.  An annotated attribute
+    # is a dataclass field of a ``MappedAsDataclass`` model, and this mixin is
+    # not a dataclass: SQLAlchemy 2.1 refuses to map such a model, and 2.0 made
+    # the hash a required constructor argument.  Unannotated, the column is
+    # mapped all the same and stays out of ``__init__()`` and ``repr()``.
+    _password = orm.mapped_column("password", sa.Unicode, nullable=True)
 
     def _set_password(self, password):
         self._password = crypt(password)
