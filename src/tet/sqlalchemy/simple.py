@@ -175,6 +175,12 @@ def setup_sqlalchemy(
     config.registry["tet.sqlalchemy.simple.factories"][name] = session_factory
 
     def _session_service(context: Any, request: Request):
+        # One session per request. Services are cached per context object:
+        # autowired() looks them up without a context and request.find_service()
+        # with request.context, so building a session for each gave one request
+        # two sessions, on two connections that commit one after the other.
+        if context is not None:
+            return request.find_service(Session, None, name=name)
         return get_tm_session(session_factory, request.tm)
 
     config.register_service_factory(_session_service, Session, Interface, name=name)

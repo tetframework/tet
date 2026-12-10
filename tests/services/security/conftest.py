@@ -1,5 +1,9 @@
+import functools
+
 import pytest
 from sqlalchemy import create_engine, inspect, text
+
+from tests.services.security import support
 
 TARGET_MODULE = "test_authentication.py"
 
@@ -28,3 +32,23 @@ def _cleanup_mfa_from_previous_runs(database_url):
                 conn.execute(text("DELETE FROM multi_factor_authentication_method"))
     finally:
         engine.dispose()
+
+
+@pytest.fixture()
+def make_auth_app(db_engine, database_url):
+    """Build an auth application: ``make_auth_app(commit_veto=True)``.
+
+    The audit table is emptied before and after: the applications write to it
+    on every request, and the tests assert on all of it.
+    """
+    support.clear_audit_entries(db_engine)
+    yield functools.partial(support.make_auth_app, db_engine, database_url)
+    support.clear_audit_entries(db_engine)
+
+
+@pytest.fixture()
+def account(db_engine):
+    """A committed user of its own for the test, removed afterwards with what it left."""
+    account = support.create_account(db_engine)
+    yield account
+    support.delete_account(db_engine, account)
