@@ -132,11 +132,28 @@ class TestConstructDefaultRenderer:
         parsed = json.loads(result)
         assert parsed["d"] == d.isoformat()
 
-    def test_construct_default_renderer_with_sqlalchemy(self):
-        """Test renderer construction when SQLAlchemy is available."""
-        # Just test it doesn't crash - SQLAlchemy adapter is added if available
-        renderer = construct_default_renderer()
-        assert isinstance(renderer, JSON)
+    def test_sqlalchemy_row_adapter(self):
+        """SQLAlchemy result rows render as objects keyed by column label."""
+        import json
+
+        from sqlalchemy.engine.result import result_tuple
+
+        row = result_tuple(["id", "name"])((1, "Polly"))
+        render_fn = construct_default_renderer()({})
+        parsed = json.loads(render_fn({"rows": [row]}, {}))
+
+        assert parsed == {"rows": [{"id": 1, "name": "Polly"}]}
+
+    def test_uuid_adapter(self):
+        """UUIDs render as their canonical string form."""
+        import json
+        import uuid
+
+        value = uuid.UUID("01a24199-4bfd-7155-90c1-613770c5d4ae")
+        render_fn = construct_default_renderer()({})
+        parsed = json.loads(render_fn({"id": value}, {}))
+
+        assert parsed == {"id": "01a24199-4bfd-7155-90c1-613770c5d4ae"}
 
     def test_construct_default_renderer_custom_factory(self):
         """Test constructing renderer with custom factory."""

@@ -76,7 +76,8 @@ The available feature names are:
 * ``"services"`` - Dependency injection via pyramid_di
 * ``"i18n"`` - Internationalization support
 * ``"renderers.json"`` - JSON rendering with custom type adapters
-* ``"renderers.tonnikala"`` - Tonnikala template engine integration
+* ``"renderers.tonnikala"`` - Tonnikala template engine integration (needs
+  the ``tonnikala`` package, which Tet does not install)
 * ``"renderers.tonnikala.i18n"`` - Tonnikala with i18n support
 * ``"security.authorization"`` - Custom authorization policy
 * ``"security.csrf"`` - CSRF token protection
@@ -221,7 +222,9 @@ Customize the JSON renderer behavior:
             config.include("tet.renderers.json")
 
             # Add custom adapters
-            config.add_json_adapter(for_=MyModel, adapter=lambda obj, req: obj.to_dict())
+            config.add_json_adapter(
+                for_=Parrot, adapter=lambda obj, req: {"id": obj.id, "name": obj.name}
+            )
 
             # Create specialized renderer
             api_renderer = JSON(sort_keys=True, indent=2)
@@ -237,7 +240,9 @@ Tet modules respect Pyramid's settings system for configuration.
 Database Settings
 -----------------
 
-Configure SQLAlchemy integration through settings:
+Configure SQLAlchemy integration through settings. The ``.ini`` file holds
+only values that are safe to commit; the database URL, which carries
+credentials, and every secret come from environment variables:
 
 .. code-block:: ini
 
@@ -245,32 +250,43 @@ Configure SQLAlchemy integration through settings:
     [app:main]
     use = egg:myapp
 
-    # Database configuration
-    sqlalchemy.url = postgresql://user:pass@localhost/myapp
+    # Database configuration (the URL comes from DATABASE_URL)
     sqlalchemy.pool_size = 10
     sqlalchemy.max_overflow = 20
 
-    # Session configuration
-    session.secret = your-secret-key-here
-    session.cookie_httponly = true
-    session.cookie_secure = true
+The application factory adds the URL to the settings and builds the session
+factory from ``SESSION_SECRET``. Reading with ``os.environ[...]`` and no
+default makes a missing variable fail at startup:
+
+.. code-block:: python
+
+    import os
+
+    from pyramid.session import SignedCookieSessionFactory
+    from tet.config import application_factory
+
+
+    @application_factory(included_features=["services"])
+    def main(config):
+        config.add_settings({"sqlalchemy.url": os.environ["DATABASE_URL"]})
+        config.set_session_factory(
+            SignedCookieSessionFactory(
+                os.environ["SESSION_SECRET"], httponly=True, secure=True
+            )
+        )
+        config.include("tet.sqlalchemy.simple")
+        config.setup_sqlalchemy()
+        config.scan()
 
 Security Settings
 -----------------
 
-Configure security-related settings:
-
-.. code-block:: ini
-
-    # production.ini
-    [app:main]
-    # CSRF settings
-    csrf.secret = different-secret-for-csrf
-    csrf.timeout = 7200
-
-    # Authorization settings
-    auth.policy = myapp.security.AuthPolicy
-    auth.secret = auth-signing-secret
+Tet reads no security settings from the ``.ini`` file. The ``security.csrf``
+feature calls ``config.set_default_csrf_options(require_csrf=True)``, so every
+unsafe request (``POST``, ``PUT``, ``DELETE``...) needs a valid CSRF token.
+Pyramid keeps that token in the session by default, so the application needs
+a session factory, such as the signed-cookie one above with its secret from
+``SESSION_SECRET``.
 
 Application Settings
 --------------------
@@ -279,14 +295,18 @@ Access settings in your application code:
 
 .. code-block:: python
 
-    def my_view(request):
-        settings = request.registry.settings
+    from tet.view import ServiceViews, view_config
 
-        # Access configuration values
-        database_url = settings.get("sqlalchemy.url")
-        debug_mode = settings.get("debug", False)
 
-        return {"debug": debug_mode}
+    class DebugViews(ServiceViews):
+        @view_config(route_name="debug", renderer="json")
+        def debug(self):
+            settings = self.request.registry.settings
+
+            # Access configuration values
+            debug_mode = settings.get("debug", False)
+
+            return {"debug": debug_mode}
 
 Environment Configuration
 =========================
@@ -352,12 +372,15 @@ Testing Configuration
 .. code-block:: python
 
     # testing.py
+    import os
+
+
     def main(global_config, **settings):
-        # Testing-specific settings
+        # Testing-specific settings; tests use their own PostgreSQL database
         settings.update(
             {
                 "debug": True,
-                "sqlalchemy.url": "sqlite:///:memory:",
+                "sqlalchemy.url": os.environ["TEST_DATABASE_URL"],
                 "csrf.disable": True,  # Disable CSRF for easier testing
             }
         )
@@ -383,19 +406,22 @@ Configure root factories and other components:
 
 .. code-block:: python
 
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from tet.config import Configurator
     from tet.sqlalchemy.factory import SQLARootFactory
 
 
-    class MyRootFactory(SQLARootFactory):
+    class ParrotFactory(SQLARootFactory):
         def supplier(self, item):
-            # Implementation here
-            pass
+            session = self.request.find_service(Session)
+            return session.scalars(select(Parrot).where(Parrot.name == item)).one()
 
 
     def main(global_config, **settings):
         with Configurator(settings=settings) as config:
             # Set custom root factory
-            config.set_root_factory(MyRootFactory)
+            config.set_root_factory(ParrotFactory)
 
             # Configure based on settings
             if settings.get("use_traversal"):
@@ -408,25 +434,29 @@ Configure root factories and other components:
 Service Configuration
 ---------------------
 
-Configure services with pyramid_di:
+Register services with :mod:`tet.services`. ``config.scan_services()``
+registers them; plain ``config.scan()`` registers views only:
 
 .. code-block:: python
 
-    from pyramid_di import service
+    from tet.config import Configurator
+    from tet.services import ApplicationScopedBaseService, service
 
 
-    @service(name="mailer", scope="singleton")
-    def create_mailer(settings):
-        smtp_host = settings.get("mail.smtp.host", "localhost")
-        return MailerService(smtp_host)
+    @service()
+    class Mailer(ApplicationScopedBaseService):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self.smtp_host = self.registry.settings.get("mail.smtp.host", "localhost")
 
 
     def main(global_config, **settings):
         with Configurator(settings=settings) as config:
-            config.include("pyramid_di")
+            config.include("tet.services")
             config.include("tet.renderers.json")
+            config.scan_services("myapp.services")
 
-            # Services are automatically available
+            # Views and other services get it with autowired(Mailer)
             return config.make_wsgi_app()
 
 Configuration Validation
@@ -439,27 +469,31 @@ Settings Validation
 
 .. code-block:: python
 
-    def validate_settings(settings):
-        """Validate required settings."""
-        required = [
-            "sqlalchemy.url",
-            "session.secret",
-        ]
+    import os
 
-        missing = [key for key in required if not settings.get(key)]
-        if missing:
-            raise ValueError(f"Missing required settings: {missing}")
+    from pyramid.session import SignedCookieSessionFactory
+    from tet.config import Configurator
 
-        # Validate specific values
-        if len(settings.get("session.secret", "")) < 32:
-            raise ValueError("session.secret must be at least 32 characters")
+
+    def validate_settings(settings, session_secret):
+        """Validate required settings and secrets."""
+        if not settings.get("sqlalchemy.url"):
+            raise ValueError("Missing required setting: sqlalchemy.url")
+
+        if len(session_secret) < 32:
+            raise ValueError("SESSION_SECRET must be at least 32 characters")
 
 
     def main(global_config, **settings):
+        # Secrets come from the environment, never from the .ini file
+        settings["sqlalchemy.url"] = os.environ["DATABASE_URL"]
+        session_secret = os.environ["SESSION_SECRET"]
+
         # Validate configuration early
-        validate_settings(settings)
+        validate_settings(settings, session_secret)
 
         with Configurator(settings=settings) as config:
+            config.set_session_factory(SignedCookieSessionFactory(session_secret))
             # Configuration continues...
             return config.make_wsgi_app()
 
@@ -507,6 +541,8 @@ Profile System
 
 .. code-block:: python
 
+    import os
+
     PROFILES = {
         "development": {
             "debug": True,
@@ -515,7 +551,6 @@ Profile System
         },
         "testing": {
             "debug": True,
-            "sqlalchemy.url": "sqlite:///:memory:",
             "csrf.disable": True,
         },
         "production": {
@@ -527,12 +562,14 @@ Profile System
 
 
     def main(global_config, **settings):
-        # Load profile-specific settings
+        # Load profile-specific settings. The database URL is not part of a
+        # profile: each environment sets DATABASE_URL to its own database.
         profile = settings.get("profile", "development")
         profile_settings = PROFILES.get(profile, {})
 
         # Merge settings with profile taking precedence
         final_settings = {**settings, **profile_settings}
+        final_settings["sqlalchemy.url"] = os.environ["DATABASE_URL"]
 
         with Configurator(settings=final_settings) as config:
             # Configure based on merged settings
@@ -545,7 +582,9 @@ Best Practices
   Validate configuration at application startup to catch errors early.
 
 **Use Environment Variables**
-  Use environment variables for sensitive configuration like secrets and API keys.
+  Use environment variables for sensitive configuration like the database URL,
+  secrets and API keys. Read them with ``os.environ["NAME"]`` and no default, so
+  a missing one fails at startup.
 
 **Profile-Based Configuration**
   Use configuration profiles for different environments.

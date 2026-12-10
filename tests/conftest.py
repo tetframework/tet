@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from pyramid import testing
-from pyramid.config import Configurator
+from tet.config import Configurator
 
 
 @pytest.fixture
@@ -39,7 +39,9 @@ def pyramid_request_with_json():
 def mock_db_session():
     """Create a mock database session."""
     session = Mock()
-    session.query = Mock()
+    session.scalars = Mock()
+    session.execute = Mock()
+    session.get = Mock()
     session.add = Mock()
     session.commit = Mock()
     session.rollback = Mock()
