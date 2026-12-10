@@ -80,6 +80,30 @@ class RateLimitAttempt(RateLimitAttemptMixin, Base):
     __table_args__ = {"prefixes": ["UNLOGGED"]}
 ```
 
+The user's primary key may be an integer or a UUID.  With a UUID key, declare
+the foreign keys as `Mapped[uuid.UUID]`; the access token then carries the key
+as a string and `request.authenticated_userid` is a `uuid.UUID` again, so it
+compares equal to `user.id`:
+
+```python
+import uuid
+
+
+class UserAccount(UserPasswordMixin, Base):
+    __tablename__ = "user_account"
+    # uuid.uuid7 is new in Python 3.14
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
+    email: Mapped[str] = mapped_column(unique=True)
+    display_name: Mapped[str] = mapped_column()
+
+
+class Token(TokenMixin, Base):
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user_account.id"))
+```
+
+The token's own `id` stays an integer: it is part of the refresh token's
+format.
+
 `TokenMixin` stores hashed refresh tokens.  `UserPasswordMixin` (from
 `tet.sqlalchemy.password`) gives you `password` (a hashed column via passlib) and
 `validate_password()`.
@@ -91,6 +115,41 @@ Mark both `UNLOGGED`: they hold ephemeral data that is safe to lose on a crash,
 and keeping them out of the write-ahead log avoids WAL writes on the hot login
 path.
 
+#### Any declarative base, any constructor
+
+The mixins do not depend on how you declare your models.
+
+**Dataclass models.**  The mixins work unchanged on a base with
+`MappedAsDataclass`:
+
+```python
+class Base(MappedAsDataclass, DeclarativeBase):
+    metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
+
+
+class Token(TokenMixin, Base):
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+```
+
+A mixin's columns are mapped, but they are not dataclass fields.  They are not
+arguments of the generated `__init__()`, and they are not in `repr()`: a token
+hash or a TOTP secret does not end up in a log line with the object.  `==`
+does not compare them either, so two tokens of one user compare equal.  To
+make a column a field, declare it again in your model, for example
+`id: Mapped[int] = mapped_column(primary_key=True, init=False)`.
+
+**Constructors.**  Tet does not call the constructor of your models.  It
+creates the token, MFA method and replay-state rows with `INSERT ... RETURNING`
+(`tet.security.models.insert_row()`), so a model may be a dataclass with
+required fields or have an `__init__()` of its own.  Two things follow:
+
+- A column you add to one of these models must be nullable or have a default
+  (`default=` or `server_default=`): Tet does not know to fill it.
+- The insert does not go through the unit of work.  For the rows Tet creates,
+  the model's `@validates` methods and the `before_flush`, `before_insert` and
+  `after_insert` events do not run.  To react to a login or a new MFA method,
+  subscribe to the [events](#events).
+
 ### 2. Write a login callback
 
 The login callback is where *your* authentication logic lives.  Tet calls it
@@ -101,12 +160,13 @@ with the current request; you verify credentials and return an
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from tet.security.config import AuthLoginResult
+from tet.security.payload import json_object, string_field
 
 
 def login_callback(request):
-    body = request.json_body
-    email = body.get("user_identity", "")
-    password = body.get("password", "")
+    body = json_object(request)
+    email = string_field(body, "user_identity")
+    password = string_field(body, "password")
 
     session = request.find_service(Session)
     user = session.scalars(
@@ -132,9 +192,28 @@ def login_callback(request):
 > a real `user_id` is expected.  (The request *body* key the client posts is a
 > separate, app-defined wire contract -- in these examples `"user_identity"`.)
 
+The login succeeds when the result has a `user_id` and `success` is not
+`False`.  Return `success=False` together with the `user_id` for a user you
+recognise but will not let in (locked, not yet confirmed): it is refused like
+a wrong password, with `401` and an `AuthnLoginFail` event.
+
 If MFA is enabled for the user, `tet.security` handles the challenge
 automatically -- you just need to pass through the `token` field from the
 request body.
+
+**Read the body with `json_object()` and `string_field()`.**
+`request.json_body` raises on a body that is not JSON, and otherwise returns
+whatever the client sent: a list, `null`, an object whose `password` is a
+number.  A callback that goes on to call `body.get(...)`, to compare the value
+in a query or to hash it fails with an error of its own, and the client gets a
+`500` for a request that was merely malformed.  The two functions raise
+`HTTPBadRequest` instead: for a body that is not a JSON object, and for a
+field that is missing or not a string (`required=False` allows a missing one).
+The login view answers that `HTTPBadRequest` with `400`, fires `AuthnLoginFail`
+without a named identity, and commits what the callback recorded, as it does
+for a wrong password.  A JSON decoding error escaping from a callback that
+still reads `request.json_body` is answered the same way; any other exception
+from the callback is a `500` that rolls everything back.
 
 ### 3. Provide a JWK resolver
 
@@ -281,9 +360,13 @@ revoke) -- so in practice logging out needs both.
    token (expired, revoked, garbled) is answered with `401` and a `Set-Cookie`
    that deletes it.
 
-4. **Logout** -- `/logout` requires the access token (to identify the user) and
-   the refresh cookie; it deletes that refresh token from the database and
-   clears the cookie.
+4. **Logout** -- `/logout` takes the refresh token, from the cookie or as
+   `refresh_token` in a JSON body, deletes it from the database and clears the
+   cookie.  The refresh token is the credential here: it names the session,
+   and it is enough.  The access token is not needed, so a session can still
+   be ended after it has expired.  Without a valid refresh token the answer is
+   `401`, or `403` when the request carries a valid access token: there is a
+   user, but no session to end.
 
 5. **Password change** -- `/users/me/password` sets the new password and
    deletes the user's other refresh tokens in one step, sparing the session
@@ -332,6 +415,11 @@ The views that raise instead roll everything back, and fire no events: the
 `429` of the rate limiter, `/token/refresh` with an invalid token, and the MFA
 setup, verify and list views.
 
+A request whose body cannot be read -- not JSON, not an object, a field
+missing or of the wrong type -- is answered with `400` in the same two ways:
+returned and recorded with the view's failure event by the views above that
+return their errors, raised by the others.
+
 
 ## Multi-factor authentication (TOTP)
 
@@ -374,11 +462,44 @@ staying out of the WAL means TOTP logins add no write-ahead-log traffic.
 ## Rate limiting
 
 Pass a `rate_limit_model` to `set_token_authentication` to enable login
-rate limiting.  The defaults are 10 attempts per IP address in a 5-minute
+rate limiting.  The defaults are 10 attempts per client address in a 5-minute
 window (configurable via `login_rate_limit_max_attempts` and
 `login_rate_limit_window_seconds`).
 
 When the limit is exceeded, the login endpoint returns `429 Too Many Requests`.
+
+### Which address an attempt counts against
+
+The address is `request.remote_addr`: the peer of the connection, as the WSGI
+server reports it.  It is never `request.client_addr`, which is the first entry
+of `X-Forwarded-For` -- a header the client writes, so a new value with every
+attempt would be a new bucket with every attempt.
+
+Behind a reverse proxy the peer is the proxy, and all clients would share one
+bucket: ten failed logins from anyone would lock everyone out for the window.
+So tell the application where the proxy puts the client's address, in one of
+two ways:
+
+- Have the WSGI server take it from the proxy.  With waitress, set
+  `trusted_proxy`, `trusted_proxy_count` and `trusted_proxy_headers`; it then
+  reports the client as `REMOTE_ADDR` and drops forwarding headers that did not
+  come from the proxy.
+- Or pass a `client_address_callback` that reads the header your proxy sets --
+  and overwrites, whatever the client sent:
+
+  ```python
+  def client_address(request):
+      return request.headers.get("X-Real-Ip")
+
+
+  config.set_token_authentication(
+      ...,
+      client_address_callback=client_address,
+  )
+  ```
+
+  The application must then be reachable only through that proxy: anyone who
+  can connect to it directly can write the header themselves.
 
 Rate limit records are written on a separate connection so they survive
 transaction rollbacks.  Call `TetRateLimitService.cleanup()` periodically to
@@ -399,10 +520,10 @@ log = logging.getLogger(__name__)
 
 
 def on_login_success(event):
-    log.info("Login: user=%s ip=%s", event.named_identity, event.request.client_addr)
+    log.info("Login: user=%s ip=%s", event.named_identity, event.request.remote_addr)
 
 def on_login_fail(event):
-    log.warning("Failed login: user=%s ip=%s", event.named_identity, event.request.client_addr)
+    log.warning("Failed login: user=%s ip=%s", event.named_identity, event.request.remote_addr)
 
 config.add_subscriber(on_login_success, AuthnLoginSuccess)
 config.add_subscriber(on_login_fail, AuthnLoginFail)
@@ -460,8 +581,14 @@ config.set_token_authentication(
 )
 ```
 
-If the API is unreachable the check **fails open** (the password is treated as
-not breached) so that an HIBP outage cannot block legitimate password changes.
+If the API is unreachable, or answers with something that is not a range (the
+login page of a proxy, an error body), the check **fails open**: the password
+is treated as not breached, so that an HIBP outage cannot block legitimate
+password changes.  The failure is logged as a warning with the kind of error
+only, never the URL: the URL contains the hash prefix of the new password.
+
+The new password is checked, and its hash prefix sent, only after the current
+password was verified and the length rules passed.
 
 
 ## Customising the security policy
@@ -540,23 +667,31 @@ are required have no default:
 | `login_callback` | *(required)* | Callable `(request) -> AuthLoginResult` |
 | `jwk_resolver` | *(required)* | Callable `(request) -> str | dict` returning the JWT signing key |
 | `user_id_column` | `"user_id"` | Attribute on the token model holding the user id |
-| `jwt_algorithm` | `"HS256"` | JWT signing algorithm |
+| `jwt_algorithm` | `"HS256"` | JWT signing algorithm; must be one PyJWT can use here (`RS256` and the other asymmetric ones need `cryptography` installed), never `none` |
 | `jwt_token_expiration_mins` | `15` | Access token lifetime in minutes |
 | `long_term_token_expiration_mins` | `720` | Refresh token lifetime in minutes (12 hours); applied to both the cookie and the stored token |
 | `authorization_header` | `"Authorization"` | Header name for access tokens |
 | `long_term_token_header` | `"X-Long-Token"` | Header name for the long-term token (reserved) |
 | `long_term_token_cookie_name` | `"refresh-token"` | Cookie name for refresh tokens |
 | `jwt_claims` | `JWTRegisteredClaims()` | Default registered claims for JWTs |
-| `cookie_attributes` | `None` | `CookieAttributes` for refresh token cookies |
+| `cookie_attributes` | `None` | `CookieAttributes` for refresh token cookies; leave `name` unset, the cookie is named `long_term_token_cookie_name` |
 | `security_policy` | `TokenAuthenticationPolicy()` | The Pyramid security policy |
 | `totp_replay_state_model` | `None` | Model for TOTP replay protection -- one high-water-mark row per user (enables if set) |
 | `rate_limit_model` | `None` | Model for rate limiting (enables if set) |
-| `login_rate_limit_max_attempts` | `10` | Max login attempts per key in window |
+| `login_rate_limit_max_attempts` | `10` | Max login attempts per client address in window |
 | `login_rate_limit_window_seconds` | `300` | Rate limit window (seconds) |
-| `pwned_passwords_api_url` | `None` | HIBP range API URL (must end in `/`); `None` disables the breach check |
+| `pwned_passwords_api_url` | `None` | HIBP range API URL (`https://`, must end in `/`); `None` disables the breach check |
+| `client_address_callback` | `None` | Callable `(request) -> str | None` naming the client for the rate limit; `None` uses `request.remote_addr` |
 
-All parameters are validated when `set_token_authentication()` is called: a
-missing required model, an empty `project_prefix`, a non-callable
-`login_callback`/`jwk_resolver`, or a non-positive expiration/rate-limit value
-raises `pyramid.exceptions.ConfigurationError` immediately, rather than failing
-on the first request.
+These are checked when `set_token_authentication()` is called, and raise
+`pyramid.exceptions.ConfigurationError` immediately rather than failing on the
+first request: a missing required model, an empty `project_prefix`, a
+non-callable `login_callback`/`jwk_resolver`/`client_address_callback`, a
+non-positive expiration/rate-limit value, a `jwt_algorithm` that is `none` or
+that PyJWT cannot use in this environment, a `pwned_passwords_api_url` that is
+not an `https://` URL ending in `/`, and a `cookie_attributes.name` that differs
+from `long_term_token_cookie_name`.
+
+Not checked at startup, because they are only known per request: the key the
+`jwk_resolver` returns (use at least 256 random bits for the `HS*` algorithms),
+and the attribute names on your models.

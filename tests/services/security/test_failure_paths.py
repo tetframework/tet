@@ -10,7 +10,6 @@ the record, and no token leaves with the error response.
 import secrets
 from unittest.mock import patch
 
-import pyotp
 import pytest
 from sqlalchemy import update
 from sqlalchemy.orm import Session
@@ -26,6 +25,7 @@ from tests.services.security.support import (
     present_refresh_cookie,
     stored_token_ids,
     token_id,
+    totp_code,
 )
 from tests.services.utils.urls import auth_url
 from tet.security.config import CookieAttributes
@@ -264,7 +264,7 @@ def test_totp_setup_that_fails_keeps_the_pending_secret(make_auth_app, account, 
     ):
         app.post_json(setup_url, {"method_type": "totp"}, headers=bearer(current), status=500)
 
-    code_for_first_secret = pyotp.TOTP(first.json["secret"]).now()
+    code_for_first_secret = totp_code(first.json["secret"])
     verified = app.post_json(
         auth_url("mfa", "app", "verify"), {"token": code_for_first_secret}, headers=bearer(current)
     )
