@@ -99,7 +99,7 @@ independently:
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import Configurator
 
 
     def main(global_config, **settings):
@@ -122,11 +122,12 @@ common features together, see the ``application_factory`` decorator in
 Requirements
 ============
 
-* **Python**: 3.8 or newer.
+* **Python**: 3.10 or newer.
 * **Pyramid**: 1.9 or newer.
+* **SQLAlchemy**: 2.0 or newer.
 * Core dependencies: ``pyramid``, ``passlib``, ``sqlalchemy``, ``pyramid_di``.
 
-Tet is currently at version **0.5.0** and is tested on Python 3.8 through 3.14.
+Tet is tested on Python 3.10 through 3.15.
 
 Getting Help
 ============

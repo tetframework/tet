@@ -12,49 +12,58 @@ Tet provides an enhanced JSON renderer that automatically handles common Python 
 Basic Setup
 -----------
 
-Enable Tet's JSON renderer in your application:
+Enable Tet's JSON renderer in your application. The examples below keep
+queries in services, so the ``services`` feature is included too:
 
 .. code-block:: python
 
-    from pyramid.config import Configurator
+    from tet.config import application_factory
 
 
-    def main():
-        with Configurator() as config:
-            # Include Tet's enhanced JSON renderer
-            config.include("tet.renderers.json")
-
-            return config.make_wsgi_app()
+    @application_factory(included_features=["services", "renderers.json"])
+    def main(config):
+        config.scan_services("myapp.services")
+        config.scan()
 
 The enhanced renderer automatically handles:
 
 - **datetime objects**: Converted to ISO format strings
 - **date objects**: Converted to ISO format strings
-- **SQLAlchemy NamedTuple results**: Converted to dictionaries
+- **UUIDs**: Converted to their canonical string form
+- **SQLAlchemy result rows** (``Row``): Converted to dictionaries keyed by
+  column label
+
+ORM objects are not serialized automatically; register an adapter for each
+model class (see `Model Adapters`_).
 
 Built-in Type Support
 ---------------------
 
 .. code-block:: python
 
-    from datetime import datetime, date, timezone
-    from pyramid.view import view_config
+    import uuid
+    from datetime import date, datetime, timezone
+
+    from tet.view import ServiceViews, view_config
 
 
-    @view_config(route_name="api_data", renderer="json")
-    def api_data_view(request):
-        return {
-            "timestamp": datetime.now(),  # Automatically converted
-            "birthday": date(1990, 5, 15),  # Automatically converted
-            "message": "Hello, World!",
-            "count": 42,
-        }
+    class DataViews(ServiceViews):
+        @view_config(route_name="api_data", renderer="json")
+        def api_data(self):
+            return {
+                "timestamp": datetime.now(timezone.utc),  # Automatically converted
+                "birthday": date(1990, 5, 15),  # Automatically converted
+                "request_id": uuid.UUID("01a24199-4bfd-7155-90c1-613770c5d4ae"),
+                "message": "Hello, World!",
+                "count": 42,
+            }
 
 
     # Output:
     # {
-    #     "timestamp": "2024-01-15T10:30:00",
+    #     "timestamp": "2024-01-15T10:30:00+00:00",
     #     "birthday": "1990-05-15",
+    #     "request_id": "01a24199-4bfd-7155-90c1-613770c5d4ae",
     #     "message": "Hello, World!",
     #     "count": 42
     # }
@@ -62,23 +71,48 @@ Built-in Type Support
 SQLAlchemy Integration
 ----------------------
 
-The JSON renderer automatically handles SQLAlchemy query results:
+The JSON renderer automatically handles SQLAlchemy result rows. The query
+lives in a service; the view only calls it:
 
 .. code-block:: python
 
-    @view_config(route_name="user_stats", renderer="json")
-    def user_stats(request):
-        session = request.dbsession
+    # myapp/services.py
+    from sqlalchemy import func, select
+    from sqlalchemy.orm import Session
+    from tet.services import RequestScopedBaseService, autowired, service
 
-        # Named tuple results are automatically serializable
-        stats = (
-            session.query(User.name, User.email, func.count(Post.id).label("post_count"))
-            .outerjoin(Post)
-            .group_by(User.id)
-            .all()
-        )
 
-        return {"user_stats": stats}  # Automatically converted to list of dicts
+    @service()
+    class UserAccountService(RequestScopedBaseService):
+        db_session = autowired(Session)
+
+        def get(self, user_id):
+            return self.db_session.get(UserAccount, user_id)
+
+        def post_counts(self):
+            return self.db_session.execute(
+                select(
+                    UserAccount.username,
+                    UserAccount.email,
+                    func.count(Post.id).label("post_count"),
+                )
+                .outerjoin(Post)
+                .group_by(UserAccount.id)
+            ).all()
+
+
+    # myapp/views.py
+    from tet.services import autowired
+    from tet.view import ServiceViews, view_config
+
+
+    class UserAccountStatsViews(ServiceViews):
+        users = autowired(UserAccountService)
+
+        @view_config(route_name="user_stats", renderer="json")
+        def user_stats(self):
+            # Result rows are automatically converted to a list of dicts
+            return {"user_stats": self.users.post_counts()}
 
 Custom JSON Adapters
 ====================
@@ -88,10 +122,13 @@ Create custom adapters for your own types.
 Simple Type Adapters
 --------------------
 
+``uuid.UUID`` is handled out of the box; ``Decimal`` is not:
+
 .. code-block:: python
 
     from decimal import Decimal
-    from uuid import UUID
+
+    from tet.config import application_factory
 
 
     def decimal_adapter(obj, request):
@@ -99,20 +136,12 @@ Simple Type Adapters
         return str(obj)
 
 
-    def uuid_adapter(obj, request):
-        """Convert UUID to string."""
-        return str(obj)
-
-
-    def main():
-        with Configurator() as config:
-            config.include("tet.renderers.json")
-
-            # Add custom adapters
-            config.add_json_adapter(for_=Decimal, adapter=decimal_adapter)
-            config.add_json_adapter(for_=UUID, adapter=uuid_adapter)
-
-            return config.make_wsgi_app()
+    @application_factory(included_features=["services", "renderers.json"])
+    def main(config):
+        # Add custom adapters
+        config.add_json_adapter(for_=Decimal, adapter=decimal_adapter)
+        config.scan_services("myapp.services")
+        config.scan()
 
 Model Adapters
 --------------
@@ -121,18 +150,36 @@ Create adapters for your SQLAlchemy models:
 
 .. code-block:: python
 
-    class User(Base):
-        __tablename__ = "users"
+    # myapp/models.py
+    from datetime import datetime, timezone
 
-        id = Column(Integer, primary_key=True)
-        username = Column(String(50), unique=True)
-        email = Column(String(100))
-        password_hash = Column(String(128))  # Sensitive data
-        created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-        is_active = Column(Boolean, default=True)
+    from sqlalchemy import DateTime, MetaData, String, Text
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+    from tet.sqlalchemy.simple import DEFAULT_NAMING_CONVENTION
 
 
-    def user_adapter(user, request):
+    class Base(DeclarativeBase):
+        metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
+
+
+    class UserAccount(Base):
+        __tablename__ = "user_account"
+
+        id: Mapped[int] = mapped_column(primary_key=True)
+        username: Mapped[str] = mapped_column(String(50), unique=True)
+        email: Mapped[str] = mapped_column(String(100))
+        password_hash: Mapped[str] = mapped_column(String(128))  # Sensitive data
+        bio: Mapped[str] = mapped_column(Text, default="")
+        created_at: Mapped[datetime] = mapped_column(
+            DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        )
+        is_active: Mapped[bool] = mapped_column(default=True)
+        is_public: Mapped[bool] = mapped_column(default=False)
+
+        posts: Mapped[list["Post"]] = relationship(back_populates="author")
+
+
+    def user_account_adapter(user, request):
         """Safe user serialization - excludes sensitive data."""
         return {
             "id": user.id,
@@ -145,7 +192,7 @@ Create adapters for your SQLAlchemy models:
 
 
     # Register the adapter
-    config.add_json_adapter(for_=User, adapter=user_adapter)
+    config.add_json_adapter(for_=UserAccount, adapter=user_account_adapter)
 
 Context-Aware Adapters
 ----------------------
@@ -154,7 +201,7 @@ Adapters receive the request object, allowing for context-aware serialization:
 
 .. code-block:: python
 
-    def user_context_adapter(user, request):
+    def user_account_context_adapter(user, request):
         """Context-aware user serialization."""
         base_data = {"id": user.id, "username": user.username, "is_active": user.is_active}
 
@@ -182,50 +229,79 @@ You can register multiple JSON renderers for different purposes.
 Specialized Renderers
 ---------------------
 
+``construct_default_renderer()`` creates a renderer with Tet's built-in
+adapters (datetimes, UUIDs, result rows); a plain ``pyramid.renderers.JSON``
+has none of them:
+
 .. code-block:: python
 
-    from pyramid.renderers import JSON
+    from tet.config import application_factory
+    from tet.renderers.json import construct_default_renderer
 
 
-    def main():
-        with Configurator() as config:
-            config.include("tet.renderers.json")
+    def user_account_public_adapter(user, request):
+        """Only the fields that are safe to publish."""
+        return {"id": user.id, "username": user.username}
 
-            # Create specialized renderers
 
-            # Pretty-printed JSON for debugging
-            debug_renderer = JSON(indent=2, sort_keys=True)
-            config.add_json_renderer(renderer=debug_renderer, name="debug_json")
+    @application_factory(included_features=["services", "renderers.json"])
+    def main(config):
+        # Create specialized renderers
 
-            # Compact JSON for APIs
-            api_renderer = JSON(separators=(",", ":"))
-            config.add_json_renderer(renderer=api_renderer, name="api_json")
+        # Pretty-printed JSON for debugging
+        debug_renderer = construct_default_renderer(indent=2, sort_keys=True)
+        config.add_json_renderer(renderer=debug_renderer, name="debug_json")
 
-            # Public API renderer with limited data
-            public_renderer = JSON()
-            public_renderer.add_adapter(User, user_public_adapter)
-            config.add_json_renderer(renderer=public_renderer, name="public_json")
+        # Compact JSON for APIs
+        api_renderer = construct_default_renderer(separators=(",", ":"))
+        api_renderer.add_adapter(UserAccount, user_account_adapter)
+        config.add_json_renderer(renderer=api_renderer, name="api_json")
 
-            return config.make_wsgi_app()
+        # Public API renderer with limited data
+        public_renderer = construct_default_renderer()
+        public_renderer.add_adapter(UserAccount, user_account_public_adapter)
+        config.add_json_renderer(renderer=public_renderer, name="public_json")
+
+        config.scan_services("myapp.services")
+        config.scan()
 
 Using Different Renderers
 -------------------------
 
+Add the listing queries to ``UserAccountService``, and pick the renderer per
+view:
+
 .. code-block:: python
 
-    @view_config(route_name="debug_data", renderer="debug_json")
-    def debug_view(request):
-        return {"complex_data": get_complex_debug_data()}
+    # myapp/services.py
+    @service()
+    class UserAccountService(RequestScopedBaseService):
+        db_session = autowired(Session)
+
+        # ... get() and post_counts() as above ...
+
+        def list_all(self):
+            return self.db_session.scalars(select(UserAccount)).all()
+
+        def list_public(self):
+            return self.db_session.scalars(select(UserAccount).where(UserAccount.is_public)).all()
 
 
-    @view_config(route_name="api_data", renderer="api_json")
-    def api_view(request):
-        return {"users": User.query.all()}
+    # myapp/views.py
+    class UserAccountApiViews(ServiceViews):
+        users = autowired(UserAccountService)
 
+        @view_config(route_name="debug_data", renderer="debug_json")
+        def debug_view(self):
+            return {"complex_data": get_complex_debug_data()}
 
-    @view_config(route_name="public_api", renderer="public_json")
-    def public_api_view(request):
-        return {"users": User.query.filter_by(is_public=True).all()}
+        @view_config(route_name="api_data", renderer="api_json")
+        def api_view(self):
+            return {"users": self.users.list_all()}
+
+        @view_config(route_name="public_api", renderer="public_json")
+        def public_api_view(self):
+            return {"users": self.users.list_public()}
 
 Safe JavaScript Serialization
 =============================
@@ -272,18 +348,21 @@ Use Tet's ``js_safe_dumps`` function:
     # {"message": "\\u003c/script\\u003e\\u003cscript\\u003ealert('XSS')\\u003c/script\\u003e"}
 
 
-    @view_config(route_name="user_page", renderer="mytemplate.tk")
-    def user_page_view(request):
-        user_data = {
-            "name": request.user.name,
-            "preferences": request.user.preferences,
-            "bio": request.user.bio,  # Could contain dangerous content
-        }
+    class UserPageViews(ServiceViews):
+        users = autowired(UserAccountService)
 
-        # Safe for HTML embedding
-        safe_user_json = js_safe_dumps(user_data)
+        @view_config(route_name="user_page", renderer="myapp:templates/user_page.tk")
+        def user_page(self):
+            user = self.users.get(int(self.request.matchdict["id"]))
+            user_data = {
+                "name": user.username,
+                "bio": user.bio,  # Could contain dangerous content
+            }
 
-        return {"user_json": safe_user_json}
+            # Safe for HTML embedding
+            safe_user_json = js_safe_dumps(user_data)
+
+            return {"user_json": safe_user_json}
 
 Template Integration
 --------------------
@@ -330,18 +409,39 @@ Handle complex nested objects:
 
 .. code-block:: python
 
-    class BlogPost(Base):
-        __tablename__ = "posts"
+    # myapp/models.py
+    from sqlalchemy import ForeignKey
 
-        id = Column(Integer, primary_key=True)
-        title = Column(String(200))
-        content = Column(Text)
-        author_id = Column(Integer, ForeignKey("users.id"))
-        created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
-        # Relationship
-        author = relationship("User", back_populates="posts")
-        comments = relationship("Comment", back_populates="post")
+    class Post(Base):
+        __tablename__ = "post"
+
+        id: Mapped[int] = mapped_column(primary_key=True)
+        title: Mapped[str] = mapped_column(String(200))
+        content: Mapped[str] = mapped_column(Text)
+        author_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+        created_at: Mapped[datetime] = mapped_column(
+            DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        )
+
+        # Relationships
+        author: Mapped["UserAccount"] = relationship(back_populates="posts")
+        comments: Mapped[list["Comment"]] = relationship(back_populates="post")
+
+
+    class Comment(Base):
+        __tablename__ = "comment"
+
+        id: Mapped[int] = mapped_column(primary_key=True)
+        content: Mapped[str] = mapped_column(Text)
+        post_id: Mapped[int] = mapped_column(ForeignKey("post.id"))
+        author_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+        created_at: Mapped[datetime] = mapped_column(
+            DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        )
+
+        post: Mapped[Post] = relationship(back_populates="comments")
+        author: Mapped["UserAccount"] = relationship()
 
 
     def post_adapter(post, request):
@@ -367,76 +467,102 @@ Handle complex nested objects:
 Pagination-Aware JSON
 ---------------------
 
-Handle paginated results:
+Handle paginated results. The service runs the count and the page query;
+the view only reads the page parameters:
 
 .. code-block:: python
 
-    def paginated_adapter(query_result, request):
-        """Adapter for paginated query results."""
-        page = int(request.params.get("page", 1))
-        per_page = int(request.params.get("per_page", 20))
+    # myapp/services.py
+    @service()
+    class PostService(RequestScopedBaseService):
+        db_session = autowired(Session)
 
-        # Paginate the query
-        total = query_result.count()
-        items = query_result.offset((page - 1) * per_page).limit(per_page).all()
+        def page(self, page, per_page):
+            statement = select(Post).order_by(Post.created_at.desc())
+            total = self.db_session.scalar(select(func.count()).select_from(statement.subquery()))
+            items = self.db_session.scalars(
+                statement.offset((page - 1) * per_page).limit(per_page)
+            ).all()
 
-        return {
-            "items": items,  # Will be serialized by their own adapters
-            "pagination": {
-                "page": page,
-                "per_page": per_page,
-                "total": total,
-                "pages": (total + per_page - 1) // per_page,
-                "has_next": page * per_page < total,
-                "has_prev": page > 1,
-            },
-        }
+            return {
+                "items": items,  # Serialized by the Post adapter
+                "pagination": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total": total,
+                    "pages": (total + per_page - 1) // per_page,
+                    "has_next": page * per_page < total,
+                    "has_prev": page > 1,
+                },
+            }
+
+
+    # myapp/views.py
+    class PostApiViews(ServiceViews):
+        posts = autowired(PostService)
+
+        @view_config(route_name="post_list", renderer="json")
+        def list_posts(self):
+            page = int(self.request.params.get("page", 1))
+            per_page = int(self.request.params.get("per_page", 20))
+            return self.posts.page(page, per_page)
 
 Error Response JSON
 -------------------
 
-Standardize error responses:
+Standardize error responses. Services raise ``APIError``; one exception
+view turns it into the same JSON shape everywhere:
 
 .. code-block:: python
 
     from datetime import datetime, timezone
 
-    from pyramid.httpexceptions import HTTPBadRequest, HTTPNotFound
+    from tet.view import ServiceViews, exception_view_config
 
 
     class APIError(Exception):
-        def __init__(self, message, code=None, details=None):
+        def __init__(self, message, code=None, details=None, status=400):
             self.message = message
             self.code = code
             self.details = details or {}
+            self.status = status
 
 
-    def api_error_adapter(error, request):
-        """Serialize API errors consistently."""
-        return {
-            "error": {
-                "message": error.message,
-                "code": error.code,
-                "details": error.details,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+    class APIErrorViews(ServiceViews):
+        @exception_view_config(APIError, renderer="json")
+        def api_error(self):
+            """Serialize API errors consistently."""
+            error = self.request.exception
+            self.request.response.status_int = error.status
+            return {
+                "error": {
+                    "message": error.message,
+                    "code": error.code,
+                    "details": error.details,
+                    "timestamp": datetime.now(timezone.utc),
+                }
             }
-        }
 
 
-    def error_view(request):
-        """Handle API errors."""
-        try:
-            # Your business logic
-            result = do_something()
-            return {"data": result}
-        except ValidationError as e:
-            raise APIError(
-                message="Validation failed",
-                code="VALIDATION_ERROR",
-                details={"field_errors": e.errors},
-            )
-        except PermissionError:
-            raise APIError(message="Permission denied", code="PERMISSION_DENIED")
+    # myapp/services.py
+    @service()
+    class PostService(RequestScopedBaseService):
+        db_session = autowired(Session)
+
+        # ... page() as above ...
+
+        def rename(self, post_id, title):
+            post = self.db_session.get(Post, post_id)
+            if post is None:
+                raise APIError("Post not found", code="NOT_FOUND", status=404)
+            if not title:
+                raise APIError(
+                    message="Validation failed",
+                    code="VALIDATION_ERROR",
+                    details={"field_errors": {"title": "required"}},
+                )
+            post.title = title
+            return post
 
 Performance Optimization
 ========================
@@ -451,28 +577,45 @@ Lazy Loading with JSON
     from sqlalchemy.orm import load_only
 
 
-    @view_config(route_name="users_api", renderer="json")
-    def users_api_light(request):
-        """Optimized user listing - only load needed fields."""
-        session = request.dbsession
+    # myapp/services.py
+    @service()
+    class UserAccountService(RequestScopedBaseService):
+        db_session = autowired(Session)
 
-        # Only load fields we'll serialize
-        users = (
-            session.query(User)
-            .options(load_only(User.id, User.username, User.email, User.created_at))
-            .all()
-        )
+        # ... other methods as above ...
 
-        return {"users": users}
+        def list_light(self):
+            """Optimized user listing - only load needed fields."""
+            return self.db_session.scalars(
+                select(UserAccount).options(
+                    load_only(
+                        UserAccount.id,
+                        UserAccount.username,
+                        UserAccount.email,
+                        UserAccount.created_at,
+                    )
+                )
+            ).all()
+
+
+    # myapp/views.py
+    class UserAccountListViews(ServiceViews):
+        users = autowired(UserAccountService)
+
+        @view_config(route_name="users_api", renderer="json")
+        def users_api_light(self):
+            return {"users": self.users.list_light()}
 
 Caching JSON Responses
 ----------------------
 
 .. code-block:: python
 
-    from functools import lru_cache
-    from pyramid.response import Response
     import json
+    from functools import lru_cache
+
+    from pyramid.response import Response
+    from tet.view import ServiceViews, view_config
 
 
     @lru_cache(maxsize=100)
@@ -482,15 +625,16 @@ Caching JSON Responses
         return calculate_complex_stats()
 
 
-    @view_config(route_name="stats_api")
-    def stats_api(request):
-        """Cached JSON response."""
-        stats = get_cached_stats()
+    class StatsViews(ServiceViews):
+        @view_config(route_name="stats_api")
+        def stats_api(self):
+            """Cached JSON response."""
+            stats = get_cached_stats()
 
-        # Manual JSON response with caching headers
-        response = Response(body=json.dumps(stats), content_type="application/json")
-        response.cache_control.max_age = 300  # 5 minutes
-        return response
+            # Manual JSON response with caching headers
+            response = Response(body=json.dumps(stats), content_type="application/json")
+            response.cache_control.max_age = 300  # 5 minutes
+            return response
 
 JSON Schema Validation
 ======================
@@ -515,7 +659,6 @@ Input Validation
                 "pattern": "^[a-zA-Z0-9_]+$",
             },
             "email": {"type": "string", "format": "email"},
-            "age": {"type": "integer", "minimum": 13, "maximum": 120},
         },
         "required": ["username", "email"],
         "additionalProperties": False,
@@ -536,20 +679,37 @@ Input Validation
             )
 
 
-    @view_config(route_name="create_user", request_method="POST", renderer="json")
-    def create_user(request):
-        # Validate input
-        validate_json_input(request.json_body, USER_CREATE_SCHEMA)
+    # myapp/services.py
+    @service()
+    class UserAccountService(RequestScopedBaseService):
+        db_session = autowired(Session)
 
-        # Create user with validated data
-        user_data = request.json_body
-        user = User(
-            username=user_data["username"],
-            email=user_data["email"],
-            age=user_data.get("age"),
-        )
+        # ... other methods as above ...
 
-        return {"user": user}
+        def create(self, username, email):
+            user = UserAccount(username=username, email=email)
+            self.db_session.add(user)
+            self.db_session.flush()  # Assigns user.id
+            return user
+
+
+    # myapp/views.py
+    class UserAccountCreateViews(ServiceViews):
+        users = autowired(UserAccountService)
+
+        @view_config(route_name="create_user", request_method="POST", renderer="json")
+        def create_user(self):
+            # Validate input
+            validate_json_input(self.request.json_body, USER_CREATE_SCHEMA)
+
+            # Create user with validated data
+            user_data = self.request.json_body
+            user = self.users.create(
+                username=user_data["username"],
+                email=user_data["email"],
+            )
+
+            return {"user": user}
 
 Testing JSON APIs
 =================
@@ -616,26 +776,32 @@ Best Practices
 ==============
 
 **Security First**
+
 - Always use ``js_safe_dumps`` when embedding JSON in HTML
 - Never include sensitive data in JSON responses
 - Validate all JSON input with schemas
 
 **Performance**
+
 - Use lazy loading for database queries
 - Cache expensive JSON responses
 - Only load and serialize needed fields
 
 **Consistency**
+
+- Keep queries and writes in services; views only call them
 - Use adapters for consistent object serialization
 - Standardize error response formats
 - Use ISO format for dates and times
 
 **Testing**
+
 - Test JSON structure and content
 - Test both success and error responses
 - Validate security aspects (no sensitive data leakage)
 
 **Documentation**
+
 - Document JSON API schemas
 - Provide example requests and responses
 - Document custom adapters and their behavior

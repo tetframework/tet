@@ -77,18 +77,23 @@ Declaring a service
 
 Decorate a class with :func:`~tet.services.service` and subclass the
 appropriate base. A request-scoped service automatically gets
-``self.request``:
+``self.request``. Business logic lives in services like this one; views only
+call them. The SQLAlchemy ``Session`` is itself a request-scoped service, so
+the service gets it with ``autowired`` (explained below):
 
 .. code-block:: python
 
-    from tet.services import service, RequestScopedBaseService
-    from myapp.models import User
+    from sqlalchemy.orm import Session
+    from tet.services import service, autowired, RequestScopedBaseService
+    from myapp.models import UserAccount
 
 
     @service()
-    class UserService(RequestScopedBaseService):
-        def get_user(self, user_id):
-            return self.request.dbsession.query(User).get(user_id)
+    class UserAccountService(RequestScopedBaseService):
+        db_session = autowired(Session)
+
+        def get(self, user_id):
+            return self.db_session.get(UserAccount, user_id)
 
 The ``@service()`` decorator marks the class for registration. The actual
 registration happens when you scan the module that contains it (see
@@ -110,17 +115,17 @@ first time it is accessed:
 
     @service()
     class OrderService(RequestScopedBaseService):
-        user_service = autowired(UserService)
+        users = autowired(UserAccountService)
 
         def get_user_orders(self, user_id):
-            user = self.user_service.get_user(user_id)
+            user = self.users.get(user_id)
             return user.orders
 
-Here ``OrderService`` never constructs ``UserService`` itself. When
-``self.user_service`` is first read, the container looks up (or instantiates)
-the request-scoped ``UserService`` for the current request and hands it back.
-Because both are request-scoped, every collaborator in a given request sees
-the *same* ``UserService`` instance.
+Here ``OrderService`` never constructs ``UserAccountService`` itself. When
+``self.users`` is first read, the container looks up (or instantiates) the
+request-scoped ``UserAccountService`` for the current request and hands it
+back. Because both are request-scoped, every collaborator in a given request
+sees the *same* ``UserAccountService`` instance.
 
 ``autowired`` works the same way on any class the container instantiates --
 including view classes (see `Using services in views`_).
@@ -148,7 +153,8 @@ Services must be enabled and then discovered. Enabling DI means including
 up ``pyramid_di`` and adds the ``scan_services`` directive (among others) to
 the configurator. ``scan_services`` walks the given package and registers
 every class decorated with ``@service()``. The regular ``config.scan()`` call
-still handles your views and other Venusian decorators.
+handles your views and other Venusian decorators; it does not register
+services.
 
 If you are configuring Pyramid manually rather than through Tet's feature
 list, the equivalent explicit include is:
@@ -177,8 +183,8 @@ interface or third-party type:
 
 Tet itself uses ``register_service_factory`` internally -- for example
 :mod:`tet.sqlalchemy.simple` registers the SQLAlchemy ``Session`` as a
-request-scoped service factory so views can simply do
-``request.find_service(Session)``.
+request-scoped service factory so services can simply declare
+``db_session = autowired(Session)``.
 
 
 Retrieving a service
@@ -186,22 +192,32 @@ Retrieving a service
 
 There are two ways to get a service instance, depending on where you are.
 
-Inside another service or any class the container instantiates, prefer
-``autowired`` (shown above) -- it is declarative and resolves lazily.
+Inside another service, a view class or any class the container
+instantiates, use ``autowired`` (shown above) -- it is declarative and
+resolves lazily.
 
-Anywhere you hold a ``request`` -- most commonly a function-based view --
-call ``request.find_service``:
+Where ``autowired`` is not available but you hold a ``request`` -- a
+traversal root factory, an event subscriber, a script -- call
+``request.find_service``:
 
 .. code-block:: python
 
-    from pyramid.view import view_config
-    from myapp.services import UserService
+    from myapp.services import UserAccountService
 
 
-    @view_config(route_name="user", renderer="json")
-    def get_user(request):
-        user_service = request.find_service(UserService)
-        return user_service.get_user(request.matchdict["id"])
+    class UserAccountRoot:
+        def __init__(self, request):
+            self.request = request
+
+        def __getitem__(self, key):
+            try:
+                user_id = int(key)
+            except ValueError:
+                raise KeyError(key) from None
+            user = self.request.find_service(UserAccountService).get(user_id)
+            if user is None:
+                raise KeyError(key)
+            return user
 
 ``find_service`` looks the service up by type (and optional ``name=`` for
 named registrations). For a request-scoped service it returns the cached
@@ -218,8 +234,8 @@ about what "once per request" means:
   whether via ``find_service`` or via an ``autowired`` attribute -- the
   container instantiates it and caches it on the request.
 - Every **subsequent** lookup within the *same* request returns that cached
-  instance. Two collaborators that both depend on ``UserService`` share one
-  instance.
+  instance. Two collaborators that both depend on ``UserAccountService``
+  share one instance.
 - When the request ends, the cache is discarded. The **next** request gets
   brand-new instances.
 
@@ -233,54 +249,39 @@ which is shared by every request and every thread.
 Using services in views
 -----------------------
 
-Class-based views can themselves declare dependencies with ``autowired``,
-because the view class is instantiated through the container:
+Views are classes based on :class:`tet.view.ServiceViews`, a
+:class:`~tet.services.RequestScopedBaseService` subclass that gives you
+``self.request`` and ``self.context``. Because the view class is instantiated
+through the container, it declares its dependencies with ``autowired``. Keep
+views thin: read the request, call a service, return:
 
 .. code-block:: python
 
-    from pyramid.view import view_config
+    from pyramid.httpexceptions import HTTPNotFound
     from tet.services import autowired
-    from myapp.services import UserService
+    from tet.view import ServiceViews, view_config
+    from myapp.services import UserAccountService
 
 
-    class UserViews:
-        user_service = autowired(UserService)
+    class UserAccountViews(ServiceViews):
+        users = autowired(UserAccountService)
 
-        def __init__(self, request):
-            self.request = request
+        @view_config(route_name="user_account", renderer="json")
+        def show(self):
+            user = self.users.get(int(self.request.matchdict["id"]))
+            if user is None:
+                raise HTTPNotFound()
+            return {"id": user.id, "username": user.username}
 
-        @view_config(route_name="user", renderer="json")
-        def get_user(self):
-            user_id = self.request.matchdict["id"]
-            return self.user_service.get_user(user_id)
-
-Tet also provides :class:`tet.view.ServiceViews`, a
-:class:`~tet.services.RequestScopedBaseService` subclass meant to be used as
-a base for view classes. It gives you ``self.request`` and ``self.context``
-for free, so you can drop the boilerplate ``__init__``:
-
-.. code-block:: python
-
-    from pyramid.view import view_config
-    from tet.services import autowired
-    from tet.view import ServiceViews
-    from myapp.services import UserService
-
-
-    class UserViews(ServiceViews):
-        user_service = autowired(UserService)
-
-        @view_config(route_name="user", renderer="json")
-        def get_user(self):
-            return self.user_service.get_user(self.request.matchdict["id"])
+The route pattern ``/users/{id:[0-9]+}`` guarantees that ``int()`` succeeds.
 
 
 End-to-end example
 ------------------
 
-Putting it all together: a ``UserService`` and an ``OrderService`` that
-depends on it, both scanned at startup and consumed from a view. Assume the
-SQLAlchemy ``Session`` is registered as a service (see
+Putting it all together: a ``UserAccountService`` and an ``OrderService``
+that depends on it, both scanned at startup and consumed from a view. Assume
+the SQLAlchemy ``Session`` is registered as a service (see
 :doc:`sqlalchemy`).
 
 ``myapp/services.py``:
@@ -290,24 +291,24 @@ SQLAlchemy ``Session`` is registered as a service (see
     from sqlalchemy.orm import Session
 
     from tet.services import service, autowired, RequestScopedBaseService
-    from myapp.models import User
+    from myapp.models import UserAccount
 
 
     @service()
-    class UserService(RequestScopedBaseService):
+    class UserAccountService(RequestScopedBaseService):
         # The SQLAlchemy session is itself a request-scoped service.
-        dbsession = autowired(Session)
+        db_session = autowired(Session)
 
-        def get_user(self, user_id):
-            return self.dbsession.query(User).get(user_id)
+        def get(self, user_id):
+            return self.db_session.get(UserAccount, user_id)
 
 
     @service()
     class OrderService(RequestScopedBaseService):
-        user_service = autowired(UserService)
+        users = autowired(UserAccountService)
 
         def get_user_orders(self, user_id):
-            user = self.user_service.get_user(user_id)
+            user = self.users.get(user_id)
             if user is None:
                 return []
             return list(user.orders)
@@ -316,31 +317,35 @@ SQLAlchemy ``Session`` is registered as a service (see
 
 .. code-block:: python
 
-    from pyramid.view import view_config
+    from pyramid.httpexceptions import HTTPNotFound
 
     from tet.services import autowired
-    from tet.view import ServiceViews
-    from myapp.services import UserService, OrderService
+    from tet.view import ServiceViews, view_config
+    from myapp.services import UserAccountService, OrderService
 
 
-    class UserViews(ServiceViews):
-        user_service = autowired(UserService)
-        order_service = autowired(OrderService)
+    class UserAccountViews(ServiceViews):
+        users = autowired(UserAccountService)
+        orders = autowired(OrderService)
 
-        @view_config(route_name="user", renderer="json")
-        def get_user(self):
-            user = self.user_service.get_user(self.request.matchdict["id"])
-            return {"id": user.id, "name": user.name}
+        @view_config(route_name="user_account", renderer="json")
+        def show(self):
+            user = self.users.get(int(self.request.matchdict["id"]))
+            if user is None:
+                raise HTTPNotFound()
+            return {"id": user.id, "username": user.username}
 
-        @view_config(route_name="user_orders", renderer="json")
-        def get_orders(self):
-            user_id = self.request.matchdict["id"]
-            orders = self.order_service.get_user_orders(user_id)
+        @view_config(route_name="user_account_orders", renderer="json")
+        def orders_of(self):
+            user_id = int(self.request.matchdict["id"])
+            orders = self.orders.get_user_orders(user_id)
             return [{"id": o.id, "total": str(o.total)} for o in orders]
 
 ``myapp/__init__.py``:
 
 .. code-block:: python
+
+    import os
 
     from tet.config import application_factory
 
@@ -348,16 +353,17 @@ SQLAlchemy ``Session`` is registered as a service (see
     @application_factory(included_features=["services"])
     def main(config):
         config.include("tet.sqlalchemy.simple")
+        config.add_settings({"sqlalchemy.url": os.environ["DATABASE_URL"]})
         config.setup_sqlalchemy()
 
-        config.add_route("user", "/users/{id}")
-        config.add_route("user_orders", "/users/{id}/orders")
+        config.add_route("user_account", "/users/{id:[0-9]+}")
+        config.add_route("user_account_orders", "/users/{id:[0-9]+}/orders")
 
         config.scan_services("myapp.services")
         config.scan()
 
 During a single request to ``/users/42/orders``, the container creates one
-``OrderService``, one ``UserService``, and one ``Session`` -- each reused
+``OrderService``, one ``UserAccountService``, and one ``Session`` -- each reused
 wherever it is needed -- and then discards them when the response is sent.
 
 

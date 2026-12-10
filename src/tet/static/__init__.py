@@ -33,9 +33,7 @@ In templates, use the versioned URL::
     <link href="${request.static_url('myapp:static/style.css')}" rel="stylesheet">
 """
 
-import os
 import time
-from shlex import quote
 
 from pyramid.httpexceptions import (
     HTTPMovedPermanently,
@@ -88,9 +86,7 @@ def add_static_view_with_breaker(config, name, path, **kw):
     :param kw: Additional arguments passed to add_static_view
     """
     if "{breaker}" not in name:
-        raise ValueError(
-            "Invalid path to add_static_view_with_breaker: missing {breaker}"
-        )
+        raise ValueError("Invalid path to add_static_view_with_breaker: missing {breaker}")
 
     url = name.replace("{breaker}", config.registry.cachebreaker)
     config.add_static_view(name=url, path=path, **kw)
@@ -98,9 +94,7 @@ def add_static_view_with_breaker(config, name, path, **kw):
     redirected_route = name + "-redirect"
     redirected_url = name.rstrip("/") + "/*path"
     config.add_route(name=name + "-breaker", pattern=redirected_url)
-    config.add_view(
-        route_name=name + "-breaker", view=make_redirector(redirected_route)
-    )
+    config.add_view(route_name=name + "-breaker", view=make_redirector(redirected_route))
     config.add_route(name=redirected_route, pattern=redirected_url, static=True)
 
 

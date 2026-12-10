@@ -6,12 +6,15 @@ import typing as tp
 import requests
 from pyramid.httpexceptions import HTTPUnauthorized
 from pyramid.request import Request
-from pyramid_di import RequestScopedBaseService, autowired
+from pyramid.response import Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tet.services import RequestScopedBaseService, autowired
 from tet.security.config import (
     CookieAttributes,
     PasswordChangeData,
+    DEFAULT_UNAUTHORIZED_MESSAGE,
     MIN_PASSWORD_LENGTH,
     MAX_PASSWORD_LENGTH,
     MIN_SCORE,
@@ -35,6 +38,9 @@ class TetAuthService(RequestScopedBaseService):
         )
         self.user_model: tp.Any = self.registry.tet_auth_user_model
         self.route_prefix: str = self.registry.tet_auth_route_prefix
+        self.pwned_passwords_api_url: tp.Optional[str] = (
+            self.registry.tet_auth_pwned_passwords_api_url
+        )
 
     @property
     def _cookie_path(self) -> str:
@@ -50,6 +56,7 @@ class TetAuthService(RequestScopedBaseService):
         if cookie_attributes:
             cookie_attributes = dataclasses.replace(
                 cookie_attributes,
+                name=cookie_attributes.name or self.long_term_token_cookie_name,
                 value=refresh_token,
                 max_age=cookie_attributes.max_age or self.long_term_token_expiration_mins * 60,
             )
@@ -72,6 +79,25 @@ class TetAuthService(RequestScopedBaseService):
             **kwargs,
         )
 
+    def forget_refresh_cookie(self, response: Response) -> None:
+        """Make *response* delete the refresh-token cookie.
+
+        A browser deletes a cookie only when the path and domain match the ones
+        it was set with, so these are the ones :meth:`set_cookies` used.  Pass
+        the response that is actually sent: an error response that is raised or
+        returned is not ``request.response``.
+        """
+        cookie_attributes = self.registry.tet_auth_cookie_attributes
+        if cookie_attributes:
+            name = cookie_attributes.name or self.long_term_token_cookie_name
+            path = cookie_attributes.path
+            domain = cookie_attributes.domain
+        else:
+            name = self.long_term_token_cookie_name
+            path = self._cookie_path
+            domain = None
+        response.delete_cookie(name, path=path, domain=domain)
+
     def validate_and_create_jwt(self, *, refresh_token: str) -> str:
         try:
             token_from_db = self.token_service.retrieve_and_validate_token(
@@ -79,8 +105,9 @@ class TetAuthService(RequestScopedBaseService):
             )
         except ValueError as e:
             logger.exception(f"Error validating token: {e}")
-            self.delete_cookie(name=self.long_term_token_cookie_name)
-            raise HTTPUnauthorized() from e
+            unauthorized = HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
+            self.forget_refresh_cookie(unauthorized)
+            raise unauthorized from e
 
         user_id = getattr(token_from_db, self.token_service.user_id_column)
 
@@ -90,19 +117,35 @@ class TetAuthService(RequestScopedBaseService):
         return user.validate_password(password)
 
     def is_password_breached(self, password: str) -> bool:
-        sha1_hash = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+        # The breach check is opt-in: when no API URL was configured at setup
+        # time we skip it entirely rather than requiring an external service.
+        if not self.pwned_passwords_api_url:
+            return False
+
+        # The Pwned Passwords range API is keyed by SHA-1 (k-anonymity: only the
+        # first five hex digits are sent); the hash protects nothing here.
+        sha1_hash = (
+            hashlib.sha1(password.encode("utf-8"), usedforsecurity=False).hexdigest().upper()
+        )
         prefix, suffix = sha1_hash[:5], sha1_hash[5:]
-        url = f"{self.request.registry.settings['pwned_passwords_api_url']}{prefix}"
+        url = f"{self.pwned_passwords_api_url}{prefix}"
         try:
             response = requests.get(url, timeout=5)
             response.raise_for_status()
-        except requests.RequestException:
-            logger.warning("Password breach check unavailable", exc_info=True)
+        except requests.RequestException as e:
+            # Only the kind of failure: the message and the traceback of a
+            # requests error contain the URL, and with it the hash prefix of
+            # the password the user is about to have.
+            logger.warning("Password breach check unavailable: %s", type(e).__name__)
             return False
 
+        # A line is SUFFIX:COUNT. Anything else (the login page of a proxy,
+        # an error body with status 200) matches nothing, so the check fails
+        # open for it as it does for an outage. A count of 0 is a padding
+        # entry, not a breach.
         for line in response.text.splitlines():
-            hash_suffix, count = line.split(":")
-            if hash_suffix == suffix:
+            hash_suffix, _, count = line.partition(":")
+            if hash_suffix.strip().upper() == suffix and count.strip() != "0":
                 return True
         return False
 
@@ -116,11 +159,9 @@ class TetAuthService(RequestScopedBaseService):
         return strength
 
     def get_current_user(self, user_id: tp.Any) -> tp.Optional[tp.Any]:
-        return (
-            self.db_session.query(self.user_model)
-            .filter(self.user_model.id == user_id)
-            .one_or_none()
-        )
+        return self.db_session.scalars(
+            select(self.user_model).where(self.user_model.id == user_id)
+        ).one_or_none()
 
     def change_password(self, payload: PasswordChangeData, user: tp.Any) -> bool:
         is_valid = self.password_change_validation(payload=payload, user=user)
@@ -129,12 +170,13 @@ class TetAuthService(RequestScopedBaseService):
         return is_valid
 
     def password_change_validation(self, payload: PasswordChangeData, user: tp.Any) -> bool:
-        if self.is_password_breached(payload.new_password):
-            raise ValueError(
-                f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.PASSWORD_LEAKED_EASY_TO_GUESS"
-            )
-
+        # The current password first: nothing about the new one is checked,
+        # let alone sent to another service, for someone who does not know it.
         validations = [
+            (
+                self.verify_password(user=user, password=payload.current_password),
+                f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.INVALID_CREDENTIALS",
+            ),
             (
                 self.assess_password_strength(payload.new_password) >= MIN_SCORE,
                 f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.PASSWORD_STRENGTH_TOO_WEAK",
@@ -143,12 +185,13 @@ class TetAuthService(RequestScopedBaseService):
                 MIN_PASSWORD_LENGTH <= len(payload.new_password) <= MAX_PASSWORD_LENGTH,
                 f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.INCORRECT_PASSWORD_LENGTH",
             ),
-            (
-                self.verify_password(user=user, password=payload.current_password),
-                f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.INVALID_CREDENTIALS",
-            ),
         ]
         for condition, error_message in validations:
             if not condition:
                 raise ValueError(error_message)
+
+        if self.is_password_breached(payload.new_password):
+            raise ValueError(
+                f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.PASSWORD_LEAKED_EASY_TO_GUESS"
+            )
         return True

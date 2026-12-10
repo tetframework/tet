@@ -5,43 +5,65 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test before release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+        env:
+          POSTGRES_USER: test_tet
+          POSTGRES_PASSWORD: test_tet
+          POSTGRES_DB: test_tet
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      # Throwaway database of the service container above
+      TET_TEST_DB_URL: postgresql+psycopg2://test_tet:test_tet@localhost:5432/test_tet
     steps:
-      - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
-      - name: Install dependencies
-        run: pip install -e '.[dev]'
+          persist-credentials: false
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.15.2"
+          enable-cache: false
       - name: Run tests
-        run: pytest
+        run: uv run --locked --extra test pytest
 
   build:
     name: Build distributions
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: test
     steps:
-      - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
+          persist-credentials: false
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.15.2"
+          enable-cache: false
+      # The build backend is pinned by [tool.uv] build-constraint-dependencies.
       - name: Build sdist and wheel
-        run: |
-          python -m pip install --upgrade pip build
-          python -m build --sdist --wheel --outdir dist/
-      - uses: actions/upload-artifact@v4
+        run: uv build --sdist --wheel --out-dir dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/*
 
   publish:
     name: Publish to PyPI
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     # Skip dev tags (e.g. v0.6.0.dev1); release pre-releases (aN/bN/rcN) and finals.
     if: ${{ !contains(github.ref, 'dev') }}
@@ -51,12 +73,12 @@ jobs:
     permissions:
       id-token: write  # mandatory for PyPI trusted publishing (OIDC)
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           # No password — authenticated via OIDC trusted publisher
           skip-existing: true

@@ -24,6 +24,7 @@ API Reference
    tet.security.events
    tet.security.mfa
    tet.security.models
+   tet.security.payload
    tet.security.policy
    tet.security.rate_limit
    tet.security.tokens
@@ -38,6 +39,7 @@ API Reference
    tet.util
    tet.util.base64
    tet.util.collections
+   tet.util.clock
    tet.util.crypt
    tet.util.export
    tet.util.json

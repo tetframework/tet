@@ -1,13 +1,28 @@
 
 # Authentication Feature APIs
 
-## 🔑 Auth Routes
+## Malformed requests
 
----
+Every route that takes a payload answers `400` with a JSON `message` when it
+cannot read it:
+
+- the body is empty, is not UTF-8, is not JSON, or is JSON but not an object;
+- a required field is missing or `null`;
+- a field holds something other than a string (a TOTP code may be a number).
+
+Nothing is checked and nothing is changed by such a request.  `/token/refresh`
+and `/logout` are the exception: their body is optional, so one that cannot be
+read is treated as absent, and the answer is the `401` of a request without a
+refresh token.
+
+A missing `password` on `/mfa/app/disable` (`403`) and on
+`/users/me/tokens/others` (`401`) is answered like a wrong one.
+
+## 🔑 Auth Routes
 
 ### **Login**
 
-#### `POST /login`  
+#### `POST /login`
 _Authenticate and return tokens. Also, handle MFA challenge if enabled._
 
 <details>
@@ -22,17 +37,22 @@ _Authenticate and return tokens. Also, handle MFA challenge if enabled._
   "password": "<password>"
 }
 ```
-### Return 
+### Return
 
 **200 Response:**
 ```json
 {
-  "access_token": "<access_token>"
+  "success": true,
+  "access_token": "<access_token>",
+  "refresh_token": "<refresh_token>"
 }
 ```
+_The refresh token is returned both in the body (for non-cookie clients) and as
+the `Set-Cookie` header below._
+
 **Headers:**
 ```
-Set-Cookie: refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Set-Cookie: refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires="datetime"; secure; HttpOnly; SameSite=Strict
 ```
 
@@ -63,6 +83,7 @@ expires="datetime"; secure; HttpOnly; SameSite=Strict
 **200 Response:**
 ```json
 {
+  "success": true,
   "mfa_required": true
 }
 ```
@@ -92,13 +113,14 @@ expires="datetime"; secure; HttpOnly; SameSite=Strict
 **200 Response:**
 ```json
 {
-  "success": "<bool>",
-  "access_token": "<access_token>"
+  "success": true,
+  "access_token": "<access_token>",
+  "refresh_token": "<refresh_token>"
 }
 ```
 **Headers:**
 ```
-Set-Cookie: refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Set-Cookie: refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires="datetime"; secure; HttpOnly; SameSite=Strict
 ```
 
@@ -114,7 +136,7 @@ expires="datetime"; secure; HttpOnly; SameSite=Strict
 
 ### **Token Refresh**
 
-#### `POST /token/refresh`  
+#### `POST /token/refresh`
 _Retrieve new access token using refresh token._
 
 - **Permissions:** None
@@ -122,7 +144,7 @@ _Retrieve new access token using refresh token._
 ### Request:
 **Headers:**
 ```
-Cookie:refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
 ### Return:
@@ -139,20 +161,28 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
   "message": "<i18n translationKey for generic error message>"
 }
 ```
+A `401` for a refresh cookie that is not a valid token also deletes the cookie:
+```
+Set-Cookie: refresh-token=; Max-Age=0; Path=/api/auth/; expires="datetime"
+```
 
 ---
 
 ### **Logout**
 
-#### `POST /logout`  
+#### `POST /logout`
 _Invalidate session or refresh tokens._
 
-- **Permissions:** None
+- **Permissions:** The refresh token of the session to end, in the cookie or,
+  for clients without cookies, as `refresh_token` in the JSON body. The access
+  token is not needed: logging out works after it has expired.
+- Without a valid refresh token: `401`, or `403` if the request carries a valid
+  access token. A refresh cookie that is not a valid token is deleted.
 
-### Request: 
+### Request:
 **Headers:**
 ```
-Cookie:refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
 ### Return:
@@ -179,18 +209,22 @@ Set-Cookie: refresh-token=; Max-Age=0; Path=/api/auth/; expires="datetime"
 
 ### **Change Password**
 
-#### `POST /users/me/password`  
-_Change password for authenticated user._
+#### `POST /users/me/password`
+_Change password for authenticated user, and end the user's other sessions._
 
 - **Permissions:** Authenticated user
+- The user's other refresh tokens are deleted with the change. The session of
+  the refresh-token cookie is spared; without a valid cookie every refresh
+  token of the user is deleted.
+- An error response means nothing changed: neither the password nor any token.
 
-### Request: 
+### Request:
 
 **Headers:**
 ```
 Authorization: Bearer <access_token>
 
-Cookie:refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
 **Payload:**
@@ -218,17 +252,19 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 
 ### **Revoke Other Tokens**
 
-#### `DELETE /users/me/tokens/others`  
+#### `DELETE /users/me/tokens/others`
 _Revoke all refresh tokens except the current session’s._
 
 - **Permissions:** Authenticated user
+- The current session is the one of the refresh-token cookie. Without a valid
+  cookie every refresh token of the user is deleted.
 
-### Request: 
+### Request:
 **Headers:**
 ```
 Authorization: Bearer <access_token>
 
-Cookie:refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
 **Payload:**
@@ -255,21 +291,22 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 
 ## 🔐 Multifactor Authentication (MFA) Routes
 
----
-
 ### **Setup TOTP**
 
-#### `POST /mfa/app/setup`  
+#### `POST /mfa/app/setup`
 _Retrieve QR code and secret for TOTP setup._
 
 - **Permissions:** Authenticated user
+- Answers `409 Conflict` while the user has an active TOTP method: disable it
+  first. Repeating the call before the method is verified replaces the pending
+  secret.
 
 ### Request:
 **Headers:**
 ```
 Authorization: Bearer <access_token>
 
-Cookie:refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
 **Payload:**
@@ -284,7 +321,7 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```json
 {
   "secret": "<mfa_secret>",
-  "qr_code": "<Base64-encoded SVG string>"
+  "qr_code": "data:image/svg+xml;base64,<Base64-encoded SVG>"
 }
 ```
 **Error Response (400, 401, 403, 500):**
@@ -298,17 +335,17 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 
 ### **Verify TOTP**
 
-#### `POST /mfa/app/verify`  
+#### `POST /mfa/app/verify`
 _Verify TOTP code during MFA setup._
 
 - **Permissions:** Authenticated user
 
-### Request: 
+### Request:
 **Headers:**
 ```
 Authorization: Bearer <access_token>
 
-Cookie:refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
 
@@ -336,17 +373,17 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 
 ### **List MFA Methods**
 
-#### `GET /mfa/methods`  
+#### `GET /mfa/methods`
 _List all active MFA methods._
 
 - **Permissions:** Authenticated user
 
-### Request: 
+### Request:
 **Headers:**
 ```
 Authorization: Bearer <access_token>
 
-Cookie:refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
 ### Return:
@@ -367,24 +404,26 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 
 ### **Disable MFA**
 
-#### `POST /mfa/app/disable`  
+#### `POST /mfa/app/disable`
 _Disable the current MFA method._
 
-- **Permissions:** Authenticated user
+- **Permissions:** Authenticated user, and the user's password in the payload.
+  A missing or wrong password is answered with `403`.
 
-### Request: 
+### Request:
 **Headers:**
 ```
 Authorization: Bearer <access_token>
 
-Cookie:refresh-token={project_prefix}{machine_identifier}; Max-Age={timestamp in s}; Path=/api/auth/; 
+Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
 
 **Payload:**
 ```json
 {
-  "method_type": "totp"
+  "method_type": "totp",
+  "password": "<user password>"
 }
 ```
 ### Return:
@@ -405,7 +444,9 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 
 ## 📖 Glossary
 
-- `< >`: required param  
+- `< >`: required param
 - `[ ]`: optional param (can be null)
-
----
+- `{project_prefix}`: the configured project prefix (e.g. `MYAPP_`)
+- `{hex-encoded token}`: the refresh token payload — an opaque hex string
+  encoding the token id and a random 32-byte secret. It is **not** a machine or
+  device identifier.

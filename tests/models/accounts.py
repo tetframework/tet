@@ -1,47 +1,64 @@
+import uuid
+
 from tet.security.authentication import (
     TokenMixin,
     MultiFactorAuthenticationMethodMixin,
-    TOTPUsedCodeMixin,
+    TOTPReplayStateMixin,
     RateLimitAttemptMixin,
 )
+from tests.services.utils.ids import uuid7
 from tet.sqlalchemy.password import UserPasswordMixin
 
-from sqlalchemy import Column, Integer, Text, Boolean, ForeignKey, UniqueConstraint
-from sqlalchemy import orm
-from sqlalchemy.orm import declarative_base
+from tet.sqlalchemy.simple import DEFAULT_NAMING_CONVENTION
+
+from sqlalchemy import ForeignKey, Text, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.schema import MetaData
 
-NAMING_CONVENTION = {
-    "ix": "ix_%(column_0_label)s",
-    "uq": "uq_%(table_name)s_%(column_0_name)s",
-    "ck": "ck_%(table_name)s_%(constraint_name)s",
-    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
-    "pk": "pk_%(table_name)s",
-}
 
-metadata = MetaData(naming_convention=NAMING_CONVENTION)
-Base = declarative_base(metadata=metadata)
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
+
+
+metadata = Base.metadata
 
 
 class User(UserPasswordMixin, Base):
-    __tablename__ = "user"
-    id = Column(Integer, primary_key=True)
-    email = Column(Text, nullable=False, unique=True)
-    name = Column(Text, nullable=False, unique=True)
-    display_name = Column(Text, nullable=False, default="")
-    is_admin = Column(Boolean, nullable=False, default=False, server_default="false")
+    __tablename__ = "user_account"  # "user" is reserved in PostgreSQL
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str] = mapped_column(Text, unique=True)
+    display_name: Mapped[str] = mapped_column(Text, default="")
+    is_admin: Mapped[bool] = mapped_column(default=False, server_default="false")
 
 
 class Token(TokenMixin, Base):
     __tablename__ = "token"
-    user_id = Column(Integer, ForeignKey("user.id"), nullable=False)
-    user = orm.relationship(User, backref="tokens")
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+    user: Mapped[User] = relationship(backref="tokens")
+
+
+class OwnerToken(TokenMixin, Base):
+    """A token model whose user column is not called ``user_id``."""
+
+    __tablename__ = "owner_token"
+    owner_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+
+
+class ConstructorToken(TokenMixin, Base):
+    """A token model with a constructor of its own."""
+
+    __tablename__ = "constructor_token"
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+
+    def __init__(self, user: User):
+        self.user_id = user.id
 
 
 class MultiFactorAuthenticationMethod(MultiFactorAuthenticationMethodMixin, Base):
     __tablename__ = "multi_factor_authentication_method"
-    user_id = Column(Integer, ForeignKey(User.id), nullable=False)
-    user = orm.relationship(User, backref="multi_factor_authentication_methods")
+    user_id: Mapped[int] = mapped_column(ForeignKey(User.id))
+    user: Mapped[User] = relationship(backref="multi_factor_authentication_methods")
 
     # Unique constraint on (user_id, method_type)
     __table_args__ = (
@@ -49,13 +66,9 @@ class MultiFactorAuthenticationMethod(MultiFactorAuthenticationMethodMixin, Base
     )
 
 
-class TOTPUsedCode(TOTPUsedCodeMixin, Base):
-    __tablename__ = "totp_used_code"
-    user_id = Column(Integer, ForeignKey(User.id), nullable=False)
-    __table_args__ = (
-        UniqueConstraint("user_id", "time_step", name="uq_totp_used_code_user_time_step"),
-        {"prefixes": ["UNLOGGED"]},
-    )
+class TOTPReplayState(TOTPReplayStateMixin, Base):
+    __user_id_fk__ = "user_account.id"
+    __table_args__ = {"prefixes": ["UNLOGGED"]}
 
 
 class RateLimitAttempt(RateLimitAttemptMixin, Base):
@@ -63,4 +76,52 @@ class RateLimitAttempt(RateLimitAttemptMixin, Base):
     __table_args__ = {"prefixes": ["UNLOGGED"]}
 
 
-__all__ = ["User", "Token", "Base", "metadata", "TOTPUsedCode", "RateLimitAttempt"]
+class AuditEntry(Base):
+    """What an application's subscribers and login callback record about a request."""
+
+    __tablename__ = "audit_entry"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event: Mapped[str] = mapped_column(Text)
+    identity: Mapped[str | None] = mapped_column(Text)
+
+
+class UuidUser(UserPasswordMixin, Base):
+    """A user whose primary key is a UUID, with its own token and MFA tables."""
+
+    __tablename__ = "uuid_user_account"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid7)
+    email: Mapped[str] = mapped_column(Text, unique=True)
+    display_name: Mapped[str] = mapped_column(Text, default="")
+
+
+class UuidUserToken(TokenMixin, Base):
+    __tablename__ = "uuid_user_token"
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("uuid_user_account.id"))
+
+
+class UuidUserMultiFactorAuthenticationMethod(MultiFactorAuthenticationMethodMixin, Base):
+    __tablename__ = "uuid_user_multi_factor_authentication_method"
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("uuid_user_account.id"))
+    __table_args__ = (UniqueConstraint("user_id", "method_type"),)
+
+
+class UuidUserTOTPReplayState(TOTPReplayStateMixin, Base):
+    __tablename__ = "uuid_user_totp_replay_state"
+    __user_id_fk__ = "uuid_user_account.id"
+    __table_args__ = {"prefixes": ["UNLOGGED"]}
+
+
+__all__ = [
+    "AuditEntry",
+    "Base",
+    "OwnerToken",
+    "RateLimitAttempt",
+    "TOTPReplayState",
+    "Token",
+    "User",
+    "UuidUser",
+    "UuidUserMultiFactorAuthenticationMethod",
+    "UuidUserTOTPReplayState",
+    "UuidUserToken",
+    "metadata",
+]
