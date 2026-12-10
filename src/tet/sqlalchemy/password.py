@@ -30,10 +30,8 @@ Using the password property::
         print("Password correct!")
 """
 
-from typing import Optional
-
 from sqlalchemy import Unicode
-from sqlalchemy.orm import Mapped, declared_attr, mapped_column, synonym
+from sqlalchemy.orm import declared_attr, mapped_column, synonym
 
 from ..util.crypt import crypt, verify
 
@@ -46,7 +44,12 @@ class UserPasswordMixin:
     and a :meth:`validate_password` method for verification.
     """
 
-    _password: Mapped[Optional[str]] = mapped_column("password", Unicode, nullable=True)
+    # Deliberately without a ``Mapped[...]`` annotation.  An annotated attribute
+    # is a dataclass field of a ``MappedAsDataclass`` model, and this mixin is
+    # not a dataclass: SQLAlchemy 2.1 refuses to map such a model, and 2.0 made
+    # the hash a required constructor argument.  Unannotated, the column is
+    # mapped all the same and stays out of ``__init__()`` and ``repr()``.
+    _password = mapped_column("password", Unicode, nullable=True)
 
     def _set_password(self, password):
         self._password = crypt(password)

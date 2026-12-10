@@ -354,6 +354,11 @@ Using the mixin:
 (the stored hash is ``None``), and otherwise returns the result of
 ``tet.util.crypt.verify``.
 
+The mixin also works on a model whose base is ``MappedAsDataclass``. The hash
+is not a dataclass field there: it is neither an argument of the generated
+``__init__()`` nor part of ``repr()``. Set the password by assignment, as
+above.
+
 Model Serialization
 ===================
 
