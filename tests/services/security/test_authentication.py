@@ -1624,29 +1624,6 @@ def test_generate_mfa_totp_exception(pyramid_test_app, capture_token, pyramid_re
 # --- views.py: additional coverage ---
 
 
-def test_logout_user_not_found_returns_401(pyramid_test_app, capture_token, pyramid_request):
-    """Logout with valid token but user not found in DB should return 401."""
-    login_resp = pyramid_test_app.post(
-        LOGIN_ENDPOINT,
-        params=json.dumps({"user_identity": "exampple2@invalid.invalid", "password": "1234@abcd"}),
-        content_type="application/json",
-        status=200,
-    )
-    access_token = login_resp.json["access_token"]
-    refresh_token = login_resp.json["refresh_token"]
-    _set_refresh_cookie(pyramid_test_app, refresh_token)
-
-    with patch.object(TetAuthService, "get_current_user", return_value=None):
-        response = pyramid_test_app.post(
-            "/api/v1/auth/logout",
-            headers={ACCESS_TOKEN_HEADER_NAME: f"Bearer {access_token}"},
-            content_type="application/json",
-            status=401,
-            expect_errors=True,
-        )
-    assert response.status_code == 401
-
-
 def test_disable_mfa_http_exception(pyramid_test_app, capture_token, pyramid_request, clean_mfa):
     """HTTPException in disable_mfa should fire audit event and return error."""
     login_resp = pyramid_test_app.post(

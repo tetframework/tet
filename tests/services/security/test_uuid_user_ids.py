@@ -3,7 +3,6 @@
 import secrets
 import uuid
 
-import pyotp
 import pytest
 from pyramid.request import Request
 from sqlalchemy import delete, select
@@ -22,6 +21,7 @@ from tests.services.security.support import (
     log_in,
     present_refresh_cookie,
     token_id,
+    totp_code,
 )
 from tests.services.utils.urls import auth_url
 from tet.security.config import AuthLoginResult
@@ -116,7 +116,7 @@ def test_login_with_totp(uuid_app, uuid_account):
 
     assert log_in(uuid_app, uuid_account).json == {"success": True, "mfa_required": True}
 
-    response = log_in(uuid_app, uuid_account, totp_token=pyotp.TOTP(secret).now())
+    response = log_in(uuid_app, uuid_account, totp_token=totp_code(secret))
     assert "access_token" in response.json
 
 

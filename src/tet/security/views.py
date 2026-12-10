@@ -1,3 +1,4 @@
+import json
 import logging
 import typing as tp
 
@@ -23,6 +24,7 @@ from tet.security.config import (
     MultiFactorAuthMethodType,
     DEFAULT_UNAUTHORIZED_MESSAGE,
 )
+from tet.security.payload import NOT_JSON_MESSAGE, bad_request, json_object, string_field
 from tet.security.tokens import TetTokenService
 from tet.security.auth import TetAuthService
 from tet.security.mfa import TetMultiFactorAuthenticationService
@@ -35,6 +37,15 @@ TRANSACTION_HEADER = "X-Tm"
 
 def _remove_transaction_header(request: Request, response: Response) -> None:
     response.headers.pop(TRANSACTION_HEADER, None)
+
+
+def _one_time_code(value: tp.Any) -> str:
+    """Return the TOTP code a client sent as a string or, as some do, as a number."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    raise bad_request("The one-time code must be a string.")
 
 
 class AuthViews:
@@ -129,10 +140,20 @@ class AuthViews:
                 json_body={"message": "Too many login attempts. Please try again later."}
             )
 
-        auth_result: AuthLoginResult = self.login_callback(self.request)
+        try:
+            auth_result: AuthLoginResult = self.login_callback(self.request)
+        except (HTTPBadRequest, json.JSONDecodeError, UnicodeDecodeError) as e:
+            # The callback could not read the request: it said so itself, or
+            # ``request.json_body`` did.  Nobody was identified, but it was an
+            # attempt, and it is recorded as one.
+            self.registry.notify(
+                security_events.AuthnLoginFail(request=self.request, named_identity=None)
+            )
+            return self._failure(
+                e if isinstance(e, HTTPBadRequest) else bad_request(NOT_JSON_MESSAGE)
+            )
         user_id = auth_result.user_id
         named_identity = auth_result.named_identity
-        totp_token = auth_result.totp_token
         response_payload: dict[str, tp.Any] = {"success": True}
 
         # The login callback ran outside the savepoint: what it recorded about
@@ -143,6 +164,9 @@ class AuthViews:
                     raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
 
                 if self.multi_factor_auth_service.is_totp_mfa_enabled(user_id):
+                    totp_token = auth_result.totp_token
+                    if totp_token is not None:
+                        totp_token = _one_time_code(totp_token)
                     if not totp_token:
                         response_payload[auth_result.mfa_required_key] = True
                         return response_payload
@@ -151,6 +175,7 @@ class AuthViews:
                         user_id=user_id,
                         totp_token=totp_token,
                         cookie_attributes=self.cookie_attributes,
+                        named_identity=named_identity,
                     )
 
                 refresh_token = self.token_service.create_long_term_token(
@@ -201,8 +226,10 @@ class AuthViews:
             dict: Result of the TOTP verification for the user.
         """
         user_id = self._require_authenticated_userid()
-        payload = self.request.json_body
-        token = payload["token"]
+        payload = json_object(self.request)
+        if payload.get("token") is None:
+            raise bad_request("Missing required field: token.")
+        token = _one_time_code(payload["token"])
         try:
             return self.multi_factor_auth_service.handle_totp_verify(user_id=user_id, token=token)
         except HTTPException as e:
@@ -211,15 +238,20 @@ class AuthViews:
             logger.exception(f"Error verifying MFA: {e}")
             raise HTTPInternalServerError(json_body={"message": "Failed to verify MFA"}) from e
 
-    def refresh_token(self) -> tp.Union[tp.Dict[str, tp.Any], HTTPUnauthorized]:
+    def _presented_refresh_token(self) -> tp.Any:
+        """Return the refresh token of the request: the cookie, else the JSON body's."""
         refresh_token = self.request.cookies.get(self.long_term_token_cookie_name)
         if not refresh_token:
             try:
                 body = self.request.json_body
             except ValueError:  # no body, or not JSON
                 body = None
-            if isinstance(body, dict):
-                refresh_token = body.get("refresh_token")
+            if isinstance(body, dict) and isinstance(body.get("refresh_token"), str):
+                refresh_token = body["refresh_token"]
+        return refresh_token
+
+    def refresh_token(self) -> tp.Union[tp.Dict[str, tp.Any], HTTPUnauthorized]:
+        refresh_token = self._presented_refresh_token()
         if not refresh_token:
             raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
 
@@ -231,10 +263,10 @@ class AuthViews:
         try:
             with self._undoable():
                 user_id = self._require_authenticated_userid()
-                data = self.request.json_body
+                data = json_object(self.request)
                 payload = PasswordChangeData(
-                    current_password=data["currentPassword"],
-                    new_password=data["newPassword"],
+                    current_password=string_field(data, "currentPassword"),
+                    new_password=string_field(data, "newPassword"),
                 )
                 user = self.auth_service.get_current_user(user_id)
                 is_valid = self.auth_service.change_password(payload=payload, user=user)
@@ -279,11 +311,15 @@ class AuthViews:
         user_id = None
         try:
             with self._undoable():
-                user_id = self._require_authenticated_userid()
-                user = self.auth_service.get_current_user(user_id=user_id)
-                if not user:
-                    raise HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
-                self.token_service.delete_token(user=user)
+                # The refresh token is the credential of a logout: it names the
+                # session, and holding it is all the right needed to end it.
+                # The access token may well have expired by now.
+                user_id = self.request.authenticated_userid
+                token = self.token_service.find_token(self._presented_refresh_token())
+                if token is None:
+                    raise self._nothing_to_log_out(user_id)
+                user_id = getattr(token, self.token_service.user_id_column)
+                self.token_service.delete_token(token=token)
                 self.registry.notify(
                     security_events.AuthnCurrentRefreshTokenRevoked(
                         request=self.request, authenticated_userid=user_id
@@ -318,20 +354,38 @@ class AuthViews:
                 HTTPForbidden(json_body={"message": "Failed to logout", "success": False})
             )
 
+    def _nothing_to_log_out(self, user_id: tp.Any) -> HTTPException:
+        """Build the error of a logout that presented no valid refresh token."""
+        if user_id is None:
+            error = HTTPUnauthorized(json_body={"message": DEFAULT_UNAUTHORIZED_MESSAGE})
+        else:
+            error = HTTPForbidden(json_body={"message": "Failed to logout", "success": False})
+        if self.long_term_token_cookie_name in self.request.cookies:
+            self.auth_service.forget_refresh_cookie(error)
+        return error
+
+    @staticmethod
+    def _method_type(payload: dict[str, tp.Any]) -> MultiFactorAuthMethodType:
+        name = string_field(payload, "method_type")
+        try:
+            return MultiFactorAuthMethodType(name)
+        except ValueError:
+            raise bad_request(f"Unsupported MFA method type: {name}") from None
+
     def disable_mfa_method(self):
         user_id = None
         mfa_method_type = None
         try:
             with self._undoable():
                 user_id = self._require_authenticated_userid()
-                payload = self.request.json_body
-                mfa_method_type = MultiFactorAuthMethodType(payload["method_type"])
+                payload = json_object(self.request)
+                mfa_method_type = self._method_type(payload)
                 # An access token is not enough to remove the second factor.
-                password = payload.get("password")
+                password = string_field(payload, "password", required=False)
                 user = self.auth_service.get_current_user(user_id=user_id)
                 if (
                     user is None
-                    or not isinstance(password, str)
+                    or password is None
                     or not self.auth_service.verify_password(user=user, password=password)
                 ):
                     raise HTTPForbidden(json_body={"message": "Invalid password."})
@@ -373,14 +427,12 @@ class AuthViews:
         try:
             with self._undoable():
                 user_id = self._require_authenticated_userid()
-                payload = self.request.json_body
+                password = string_field(json_object(self.request), "password", required=False)
                 user = self.auth_service.get_current_user(user_id=user_id)
                 if user is None:
                     raise HTTPUnauthorized(json_body={"message": "Unauthorized", "success": False})
 
-                if not self.auth_service.verify_password(
-                    user=user, password=payload.get("password", "")
-                ):
+                if not self.auth_service.verify_password(user=user, password=password or ""):
                     raise HTTPUnauthorized(json_body={"message": "Unauthorized", "success": False})
 
                 self.token_service.delete_other_tokens(user=user)
@@ -430,16 +482,14 @@ class AuthViews:
 
     def generate_mfa_totp(self):
         user_id = self._require_authenticated_userid()
+        method_type = self._method_type(json_object(self.request))
         user = self.auth_service.get_current_user(user_id=user_id)
-        payload = self.request.json_body
         try:
-            if payload["method_type"] == MultiFactorAuthMethodType.TOTP.value:
+            if method_type is MultiFactorAuthMethodType.TOTP:
                 return self.multi_factor_auth_service.handle_totp_setup(
                     user=user, project_prefix=self.project_prefix
                 )
-            raise HTTPBadRequest(
-                json_body={"message": f"Unsupported MFA method type: {payload['method_type']}"}
-            )
+            raise bad_request(f"Unsupported MFA method type: {method_type.value}")
         except HTTPException as e:
             raise e
         except Exception as e:

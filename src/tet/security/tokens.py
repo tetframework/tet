@@ -15,6 +15,7 @@ from sqlalchemy.sql import delete, select
 
 from tet.services import RequestScopedBaseService, autowired
 from tet.security.config import JWTRegisteredClaims, TOKEN_ID_BYTE_LENGTH
+from tet.security.models import insert_row
 from tet.util.clock import utc_now
 
 logger = logging.getLogger(__name__)
@@ -60,15 +61,14 @@ class TetTokenService(RequestScopedBaseService):
         secret = secrets.token_bytes(32)
         hashed_secret = hashlib.sha256(secret).digest()
 
-        stored_token = self.long_term_token_model(
+        stored_token = insert_row(
+            self.db_session,
+            self.long_term_token_model,
             secret_hash=hashed_secret.hex(),
             created_at=utc_now(),
             expires_at=expire_timestamp,
+            **{self.user_id_column: user_id},
         )
-        setattr(stored_token, self.user_id_column, user_id)
-
-        self.db_session.add(stored_token)
-        self.db_session.flush()
 
         token_id = stored_token.id.to_bytes(TOKEN_ID_BYTE_LENGTH, "little")
         payload = token_id + secret
@@ -191,14 +191,21 @@ class TetTokenService(RequestScopedBaseService):
         except ValueError:
             return None
 
-    def _current_token_or_none(self) -> tp.Any:
-        token = self.request.cookies.get(self.long_term_token_cookie_name)
-        if not token:
+    def find_token(self, token: tp.Any) -> tp.Any:
+        """Return the stored refresh token that *token* names, or ``None``.
+
+        ``None`` for anything that is not a valid token: nothing, something
+        that is not a string, a garbled, unknown, revoked or expired token.
+        """
+        if not token or not isinstance(token, str):
             return None
         try:
             return self.retrieve_and_validate_token(token=token, prefix=self.project_prefix)
         except ValueError:
             return None
+
+    def _current_token_or_none(self) -> tp.Any:
+        return self.find_token(self.request.cookies.get(self.long_term_token_cookie_name))
 
     @property
     def _user_id_attribute(self) -> tp.Any:
@@ -231,7 +238,15 @@ class TetTokenService(RequestScopedBaseService):
         self.db_session.flush()
         return result.rowcount
 
-    def delete_token(self, *, user: tp.Any = None) -> None:
+    def delete_token(self, *, user: tp.Any = None, token: tp.Any = None) -> None:
+        """Delete one refresh token.
+
+        Either *token*, a stored token from :meth:`find_token`, or else the
+        token of the request's cookie, provided it is *user*'s.
+        """
+        if token is not None:
+            self._delete_execution([self.long_term_token_model.id == token.id])
+            return
         current_token = self.retrieve_and_validate_token(
             token=self.request.cookies.get(self.long_term_token_cookie_name),
             prefix=self.project_prefix,

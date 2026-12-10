@@ -115,6 +115,41 @@ Mark both `UNLOGGED`: they hold ephemeral data that is safe to lose on a crash,
 and keeping them out of the write-ahead log avoids WAL writes on the hot login
 path.
 
+#### Any declarative base, any constructor
+
+The mixins do not depend on how you declare your models.
+
+**Dataclass models.**  The mixins work unchanged on a base with
+`MappedAsDataclass`:
+
+```python
+class Base(MappedAsDataclass, DeclarativeBase):
+    metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
+
+
+class Token(TokenMixin, Base):
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+```
+
+A mixin's columns are mapped, but they are not dataclass fields.  They are not
+arguments of the generated `__init__()`, and they are not in `repr()`: a token
+hash or a TOTP secret does not end up in a log line with the object.  `==`
+does not compare them either, so two tokens of one user compare equal.  To
+make a column a field, declare it again in your model, for example
+`id: Mapped[int] = mapped_column(primary_key=True, init=False)`.
+
+**Constructors.**  Tet does not call the constructor of your models.  It
+creates the token, MFA method and replay-state rows with `INSERT ... RETURNING`
+(`tet.security.models.insert_row()`), so a model may be a dataclass with
+required fields or have an `__init__()` of its own.  Two things follow:
+
+- A column you add to one of these models must be nullable or have a default
+  (`default=` or `server_default=`): Tet does not know to fill it.
+- The insert does not go through the unit of work.  For the rows Tet creates,
+  the model's `@validates` methods and the `before_flush`, `before_insert` and
+  `after_insert` events do not run.  To react to a login or a new MFA method,
+  subscribe to the [events](#events).
+
 ### 2. Write a login callback
 
 The login callback is where *your* authentication logic lives.  Tet calls it
@@ -125,12 +160,13 @@ with the current request; you verify credentials and return an
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from tet.security.config import AuthLoginResult
+from tet.security.payload import json_object, string_field
 
 
 def login_callback(request):
-    body = request.json_body
-    email = body.get("user_identity", "")
-    password = body.get("password", "")
+    body = json_object(request)
+    email = string_field(body, "user_identity")
+    password = string_field(body, "password")
 
     session = request.find_service(Session)
     user = session.scalars(
@@ -164,6 +200,20 @@ a wrong password, with `401` and an `AuthnLoginFail` event.
 If MFA is enabled for the user, `tet.security` handles the challenge
 automatically -- you just need to pass through the `token` field from the
 request body.
+
+**Read the body with `json_object()` and `string_field()`.**
+`request.json_body` raises on a body that is not JSON, and otherwise returns
+whatever the client sent: a list, `null`, an object whose `password` is a
+number.  A callback that goes on to call `body.get(...)`, to compare the value
+in a query or to hash it fails with an error of its own, and the client gets a
+`500` for a request that was merely malformed.  The two functions raise
+`HTTPBadRequest` instead: for a body that is not a JSON object, and for a
+field that is missing or not a string (`required=False` allows a missing one).
+The login view answers that `HTTPBadRequest` with `400`, fires `AuthnLoginFail`
+without a named identity, and commits what the callback recorded, as it does
+for a wrong password.  A JSON decoding error escaping from a callback that
+still reads `request.json_body` is answered the same way; any other exception
+from the callback is a `500` that rolls everything back.
 
 ### 3. Provide a JWK resolver
 
@@ -310,9 +360,13 @@ revoke) -- so in practice logging out needs both.
    token (expired, revoked, garbled) is answered with `401` and a `Set-Cookie`
    that deletes it.
 
-4. **Logout** -- `/logout` requires the access token (to identify the user) and
-   the refresh cookie; it deletes that refresh token from the database and
-   clears the cookie.
+4. **Logout** -- `/logout` takes the refresh token, from the cookie or as
+   `refresh_token` in a JSON body, deletes it from the database and clears the
+   cookie.  The refresh token is the credential here: it names the session,
+   and it is enough.  The access token is not needed, so a session can still
+   be ended after it has expired.  Without a valid refresh token the answer is
+   `401`, or `403` when the request carries a valid access token: there is a
+   user, but no session to end.
 
 5. **Password change** -- `/users/me/password` sets the new password and
    deletes the user's other refresh tokens in one step, sparing the session
@@ -360,6 +414,11 @@ of the failure is all there is:
 The views that raise instead roll everything back, and fire no events: the
 `429` of the rate limiter, `/token/refresh` with an invalid token, and the MFA
 setup, verify and list views.
+
+A request whose body cannot be read -- not JSON, not an object, a field
+missing or of the wrong type -- is answered with `400` in the same two ways:
+returned and recorded with the view's failure event by the views above that
+return their errors, raised by the others.
 
 
 ## Multi-factor authentication (TOTP)
@@ -522,8 +581,14 @@ config.set_token_authentication(
 )
 ```
 
-If the API is unreachable the check **fails open** (the password is treated as
-not breached) so that an HIBP outage cannot block legitimate password changes.
+If the API is unreachable, or answers with something that is not a range (the
+login page of a proxy, an error body), the check **fails open**: the password
+is treated as not breached, so that an HIBP outage cannot block legitimate
+password changes.  The failure is logged as a warning with the kind of error
+only, never the URL: the URL contains the hash prefix of the new password.
+
+The new password is checked, and its hash prefix sent, only after the current
+password was verified and the length rules passed.
 
 
 ## Customising the security policy

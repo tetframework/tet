@@ -1,6 +1,23 @@
 
 # Authentication Feature APIs
 
+## Malformed requests
+
+Every route that takes a payload answers `400` with a JSON `message` when it
+cannot read it:
+
+- the body is empty, is not UTF-8, is not JSON, or is JSON but not an object;
+- a required field is missing or `null`;
+- a field holds something other than a string (a TOTP code may be a number).
+
+Nothing is checked and nothing is changed by such a request.  `/token/refresh`
+and `/logout` are the exception: their body is optional, so one that cannot be
+read is treated as absent, and the answer is the `401` of a request without a
+refresh token.
+
+A missing `password` on `/mfa/app/disable` (`403`) and on
+`/users/me/tokens/others` (`401`) is answered like a wrong one.
+
 ## 🔑 Auth Routes
 
 ### **Login**
@@ -156,14 +173,15 @@ Set-Cookie: refresh-token=; Max-Age=0; Path=/api/auth/; expires="datetime"
 #### `POST /logout`
 _Invalidate session or refresh tokens._
 
-- **Permissions:** Authenticated user — requires the access token (to identify
-  the user) **and** the refresh-token cookie (to find the token to revoke).
+- **Permissions:** The refresh token of the session to end, in the cookie or,
+  for clients without cookies, as `refresh_token` in the JSON body. The access
+  token is not needed: logging out works after it has expired.
+- Without a valid refresh token: `401`, or `403` if the request carries a valid
+  access token. A refresh cookie that is not a valid token is deleted.
 
 ### Request:
 **Headers:**
 ```
-Authorization: Bearer <access_token>
-
 Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```

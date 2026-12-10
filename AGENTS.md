@@ -109,9 +109,22 @@ table args. Mixins define columns and helper methods only.
 Examples: `TokenMixin`, `MultiFactorAuthenticationMethodMixin`,
 `UserPasswordMixin`.
 
-Mixins and examples use SQLAlchemy 2.0 typed declarative (`Mapped`,
+Examples use SQLAlchemy 2.0 typed declarative (`Mapped`,
 `mapped_column`). Table names are singular (`token`, `user_account`).
 Timestamps are timezone-aware and come from `tet.util.clock.utc_now()`.
+
+A mixin works on any declarative base, including `MappedAsDataclass`:
+
+- A mixin's own columns have **no `Mapped[...]` annotation**, and its
+  `declared_attr` functions no return annotation. An annotated attribute
+  is a dataclass field of a dataclass model, and SQLAlchemy 2.1 refuses
+  to map a model that gets one from a mixin. Write
+  `tp.cast("Mapped[int]", mapped_column(Integer, nullable=False))`: the
+  SQL type and `nullable` explicit, the type for type checkers in the
+  cast.
+- Never call the constructor of an application's model: it may be a
+  dataclass or have an `__init__()` of its own. Create rows with
+  `tet.security.models.insert_row()`.
 
 ### Configuration directives
 
