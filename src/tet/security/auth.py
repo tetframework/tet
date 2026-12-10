@@ -132,13 +132,20 @@ class TetAuthService(RequestScopedBaseService):
         try:
             response = requests.get(url, timeout=5)
             response.raise_for_status()
-        except requests.RequestException:
-            logger.warning("Password breach check unavailable", exc_info=True)
+        except requests.RequestException as e:
+            # Only the kind of failure: the message and the traceback of a
+            # requests error contain the URL, and with it the hash prefix of
+            # the password the user is about to have.
+            logger.warning("Password breach check unavailable: %s", type(e).__name__)
             return False
 
+        # A line is SUFFIX:COUNT. Anything else (the login page of a proxy,
+        # an error body with status 200) matches nothing, so the check fails
+        # open for it as it does for an outage. A count of 0 is a padding
+        # entry, not a breach.
         for line in response.text.splitlines():
-            hash_suffix, count = line.split(":")
-            if hash_suffix == suffix:
+            hash_suffix, _, count = line.partition(":")
+            if hash_suffix.strip().upper() == suffix and count.strip() != "0":
                 return True
         return False
 
@@ -163,12 +170,13 @@ class TetAuthService(RequestScopedBaseService):
         return is_valid
 
     def password_change_validation(self, payload: PasswordChangeData, user: tp.Any) -> bool:
-        if self.is_password_breached(payload.new_password):
-            raise ValueError(
-                f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.PASSWORD_LEAKED_EASY_TO_GUESS"
-            )
-
+        # The current password first: nothing about the new one is checked,
+        # let alone sent to another service, for someone who does not know it.
         validations = [
+            (
+                self.verify_password(user=user, password=payload.current_password),
+                f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.INVALID_CREDENTIALS",
+            ),
             (
                 self.assess_password_strength(payload.new_password) >= MIN_SCORE,
                 f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.PASSWORD_STRENGTH_TOO_WEAK",
@@ -177,12 +185,13 @@ class TetAuthService(RequestScopedBaseService):
                 MIN_PASSWORD_LENGTH <= len(payload.new_password) <= MAX_PASSWORD_LENGTH,
                 f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.INCORRECT_PASSWORD_LENGTH",
             ),
-            (
-                self.verify_password(user=user, password=payload.current_password),
-                f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.INVALID_CREDENTIALS",
-            ),
         ]
         for condition, error_message in validations:
             if not condition:
                 raise ValueError(error_message)
+
+        if self.is_password_breached(payload.new_password):
+            raise ValueError(
+                f"{KEY_PREFIX_PROFILE_CHANGE_PASSWORD_FORM}.PASSWORD_LEAKED_EASY_TO_GUESS"
+            )
         return True

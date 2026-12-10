@@ -81,6 +81,51 @@ Unreleased
       not ``https://`` or does not end in ``/``. The ``security`` extra
       requires ``pyjwt>=2.10.1`` (older releases ignore the ``sub`` check)
       and ``requests>=2.32.4``.
+    * ``tet.security`` (not yet released): the user's primary key may be a
+      UUID. Login answered 500, because the ``user_id`` claim could not be
+      serialised; the claim now carries the UUID as a string and
+      ``request.authenticated_userid`` returns a ``uuid.UUID`` again when the
+      token model's user column is one.
+    * ``tet.security`` (not yet released): the ``AuthnLoginSuccess`` event of a
+      login with TOTP carries the ``named_identity`` the login callback
+      returned. It was read from a ``user_identity`` field of the request
+      body, which the client could set to another user's name whenever the
+      application's callback reads the identity from a different field.
+    * ``tet.security`` (not yet released): ``POST /logout`` ends the session
+      of the refresh token it is given, in the cookie or as ``refresh_token``
+      in the JSON body, and no longer needs the access token: a session could
+      not be ended once its access token had expired, and a client without
+      cookies could not log out at all. New
+      ``TetTokenService.find_token()``; ``delete_token()`` takes the stored
+      token as ``token=``.
+    * ``tet.security`` (not yet released): the breached-password check no
+      longer logs the URL, which contains the SHA-1 prefix of the new
+      password, when the service is unavailable; a response that is not a
+      range no longer makes every password change fail; a padding entry with
+      count 0 is not a breach; and the current password and the length rules
+      are checked before anything is sent.
+    * ``tet.security`` (not yet released): a request body the auth views
+      cannot read is answered with 400 and a JSON ``message``: a body that is
+      empty, not JSON or not a JSON object, a required field that is missing,
+      a field that is not a string. These were 500s (``/mfa/app/verify``,
+      ``/mfa/app/setup``, a login callback reading ``request.json_body``) or
+      the 403 of a wrong password. New ``tet.security.payload`` has the
+      ``json_object()`` and ``string_field()`` the views use, for login
+      callbacks: the login view answers the ``HTTPBadRequest`` a callback
+      raises, and a JSON decoding error from it, with 400 and an
+      ``AuthnLoginFail`` event.
+    * ``tet.security`` (not yet released): the model mixins work on any
+      declarative base. On a ``MappedAsDataclass`` base SQLAlchemy 2.1 refused
+      to map them, and 2.0 made their columns constructor arguments. The
+      columns are now declared without ``Mapped[...]`` annotations: on a
+      dataclass model they are not fields, so not constructor arguments and
+      not in ``repr()``. The generated tables are unchanged. The services no
+      longer call the constructor of the token, MFA method and replay-state
+      models, which may now be dataclasses or have an ``__init__()`` of their
+      own: rows are created with ``INSERT ... RETURNING`` through the new
+      ``tet.security.models.insert_row()``. ``@validates`` methods and the
+      ``before_flush``, ``before_insert`` and ``after_insert`` events of
+      these models no longer run for the rows Tet creates.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;
