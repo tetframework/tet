@@ -25,6 +25,7 @@ from tet.security.config import (
     TOTPData,
     MultiFactorAuthMethodType,
 )
+from tet.security.models import insert_row
 from tet.security.tokens import TetTokenService
 from tet.security.auth import TetAuthService
 
@@ -52,12 +53,13 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         """
         Create a new multifactor authentication method for a user.
         """
-        new_mfa_method = self.tet_multi_factor_auth_method_model(
-            method_type=method_type, user_id=user_id, data=data
+        return insert_row(
+            self.session,
+            self.tet_multi_factor_auth_method_model,
+            method_type=method_type,
+            user_id=user_id,
+            data=data,
         )
-        self.session.add(new_mfa_method)
-        self.session.flush()
-        return new_mfa_method
 
     def disable_method(self, user_id: tp.Any, method_type: MultiFactorAuthMethodType):
         """
@@ -180,8 +182,7 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
             select(model).where(model.user_id == user_id).with_for_update()
         ).one_or_none()
         if state is None:
-            self.session.add(model(user_id=user_id, last_used_time_step=time_step))
-            self.session.flush()
+            insert_row(self.session, model, user_id=user_id, last_used_time_step=time_step)
             return
 
         if time_step <= state.last_used_time_step:
@@ -195,7 +196,15 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         user_id: tp.Any,
         totp_token: str = None,
         cookie_attributes: CookieAttributes = None,
+        named_identity: tp.Optional[str] = None,
     ) -> dict[str, tp.Any]:
+        """Check the TOTP code of a login and issue the tokens.
+
+        ``named_identity`` is the identity the login callback returned.  It is
+        what the ``AuthnLoginSuccess`` event carries; without it the event
+        carries the ``user_id``.  It is never read from the request body: the
+        body is the client's, and its field names are the application's.
+        """
         replay_protection = self.totp_replay_state_model is not None
         # When replay protection is on, lock the method row for the transaction
         # so two concurrent logins cannot both accept the same time-step.
@@ -238,7 +247,7 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         self.registry.notify(
             security_events.AuthnLoginSuccess(
                 request=self.request,
-                named_identity=self.request.json_body.get("user_identity", user_id),
+                named_identity=user_id if named_identity is None else named_identity,
             )
         )
         return {"success": is_valid, "access_token": access_token, "refresh_token": refresh_token}
