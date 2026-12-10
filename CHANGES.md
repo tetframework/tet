@@ -104,6 +104,28 @@ Unreleased
       range no longer makes every password change fail; a padding entry with
       count 0 is not a breach; and the current password and the length rules
       are checked before anything is sent.
+    * ``tet.security`` (not yet released): a request body the auth views
+      cannot read is answered with 400 and a JSON ``message``: a body that is
+      empty, not JSON or not a JSON object, a required field that is missing,
+      a field that is not a string. These were 500s (``/mfa/app/verify``,
+      ``/mfa/app/setup``, a login callback reading ``request.json_body``) or
+      the 403 of a wrong password. New ``tet.security.payload`` has the
+      ``json_object()`` and ``string_field()`` the views use, for login
+      callbacks: the login view answers the ``HTTPBadRequest`` a callback
+      raises, and a JSON decoding error from it, with 400 and an
+      ``AuthnLoginFail`` event.
+    * ``tet.security`` (not yet released): the model mixins work on any
+      declarative base. On a ``MappedAsDataclass`` base SQLAlchemy 2.1 refused
+      to map them, and 2.0 made their columns constructor arguments. The
+      columns are now declared without ``Mapped[...]`` annotations: on a
+      dataclass model they are not fields, so not constructor arguments and
+      not in ``repr()``. The generated tables are unchanged. The services no
+      longer call the constructor of the token, MFA method and replay-state
+      models, which may now be dataclasses or have an ``__init__()`` of their
+      own: rows are created with ``INSERT ... RETURNING`` through the new
+      ``tet.security.models.insert_row()``. ``@validates`` methods and the
+      ``before_flush``, ``before_insert`` and ``after_insert`` events of
+      these models no longer run for the rows Tet creates.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;

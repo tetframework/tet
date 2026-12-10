@@ -1,6 +1,23 @@
 
 # Authentication Feature APIs
 
+## Malformed requests
+
+Every route that takes a payload answers `400` with a JSON `message` when it
+cannot read it:
+
+- the body is empty, is not UTF-8, is not JSON, or is JSON but not an object;
+- a required field is missing or `null`;
+- a field holds something other than a string (a TOTP code may be a number).
+
+Nothing is checked and nothing is changed by such a request.  `/token/refresh`
+and `/logout` are the exception: their body is optional, so one that cannot be
+read is treated as absent, and the answer is the `401` of a request without a
+refresh token.
+
+A missing `password` on `/mfa/app/disable` (`403`) and on
+`/users/me/tokens/others` (`401`) is answered like a wrong one.
+
 ## 🔑 Auth Routes
 
 ### **Login**

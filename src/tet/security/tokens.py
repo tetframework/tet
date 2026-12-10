@@ -15,6 +15,7 @@ from sqlalchemy.sql import delete, select
 
 from tet.services import RequestScopedBaseService, autowired
 from tet.security.config import JWTRegisteredClaims, TOKEN_ID_BYTE_LENGTH
+from tet.security.models import insert_row
 from tet.util.clock import utc_now
 
 logger = logging.getLogger(__name__)
@@ -60,15 +61,14 @@ class TetTokenService(RequestScopedBaseService):
         secret = secrets.token_bytes(32)
         hashed_secret = hashlib.sha256(secret).digest()
 
-        stored_token = self.long_term_token_model(
+        stored_token = insert_row(
+            self.db_session,
+            self.long_term_token_model,
             secret_hash=hashed_secret.hex(),
             created_at=utc_now(),
             expires_at=expire_timestamp,
+            **{self.user_id_column: user_id},
         )
-        setattr(stored_token, self.user_id_column, user_id)
-
-        self.db_session.add(stored_token)
-        self.db_session.flush()
 
         token_id = stored_token.id.to_bytes(TOKEN_ID_BYTE_LENGTH, "little")
         payload = token_id + secret
