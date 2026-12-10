@@ -45,6 +45,16 @@ class OwnerToken(TokenMixin, Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
 
 
+class ConstructorToken(TokenMixin, Base):
+    """A token model with a constructor of its own."""
+
+    __tablename__ = "constructor_token"
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+
+    def __init__(self, user: User):
+        self.user_id = user.id
+
+
 class MultiFactorAuthenticationMethod(MultiFactorAuthenticationMethodMixin, Base):
     __tablename__ = "multi_factor_authentication_method"
     user_id: Mapped[int] = mapped_column(ForeignKey(User.id))

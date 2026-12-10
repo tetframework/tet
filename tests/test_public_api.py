@@ -200,8 +200,10 @@ def test_tet_security_models_exports():
         RateLimitAttemptMixin,
         TOTPReplayStateMixin,
         TokenMixin,
+        insert_row,
     )
 
+    assert callable(insert_row)
     for mixin in (
         MultiFactorAuthenticationMethodMixin,
         RateLimitAttemptMixin,
