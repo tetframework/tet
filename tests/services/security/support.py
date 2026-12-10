@@ -7,6 +7,7 @@ what they assert is what the request's transaction left behind.
 import dataclasses
 import secrets
 import time
+import typing as tp
 
 import pyotp
 from pyramid.request import Request
@@ -18,6 +19,7 @@ from webtest.response import TestResponse
 
 from tests.models.accounts import (
     AuditEntry,
+    ConstructorToken,
     MultiFactorAuthenticationMethod,
     OwnerToken,
     RateLimitAttempt,
@@ -30,6 +32,7 @@ from tet.config import Configurator
 from tet.security.compat import Allow, Authenticated
 from tet.security.config import TOKEN_ID_BYTE_LENGTH, AuthLoginResult
 from tet.security.events import TetAuthEvent
+from tet.security.payload import json_object, string_field
 
 PROJECT_PREFIX = "tet"
 REFRESH_COOKIE_NAME = "refresh-token"
@@ -52,18 +55,27 @@ class RootFactory:
         self.request = request
 
 
-def login_callback(request: Request) -> AuthLoginResult:
-    """Check the password and record a failed attempt, as an application's callback does."""
-    payload = request.json_body
-    identity = payload.get("user_identity")
-    session = request.find_service(Session)
-    user = session.scalars(select(User).where(User.email == identity)).one_or_none()
-    if user is None or not user.validate_password(payload.get("password", "")):
-        session.add(AuditEntry(event=FAILED_ATTEMPT, identity=identity))
-        return AuthLoginResult(user_id=None, named_identity=identity)
-    return AuthLoginResult(
-        user_id=user.id, named_identity=identity, totp_token=payload.get("totp_token")
-    )
+def login_callback_for(user_model: type) -> tp.Callable[[Request], AuthLoginResult]:
+    """Return a login callback for the users of *user_model*."""
+
+    def login_callback(request: Request) -> AuthLoginResult:
+        """Check the password and record a failed attempt, as an application's callback does."""
+        payload = json_object(request)
+        identity = string_field(payload, "user_identity")
+        password = string_field(payload, "password")
+        session = request.find_service(Session)
+        user = session.scalars(select(user_model).where(user_model.email == identity)).one_or_none()
+        if user is None or not user.validate_password(password):
+            session.add(AuditEntry(event=FAILED_ATTEMPT, identity=identity))
+            return AuthLoginResult(user_id=None, named_identity=identity)
+        return AuthLoginResult(
+            user_id=user.id, named_identity=identity, totp_token=payload.get("totp_token")
+        )
+
+    return login_callback
+
+
+login_callback = login_callback_for(User)
 
 
 def record_event(event: TetAuthEvent) -> None:
@@ -144,6 +156,7 @@ def delete_account(engine: Engine, account: Account) -> None:
     with Session(engine) as session, session.begin():
         session.execute(delete(Token).where(Token.user_id == account.id))
         session.execute(delete(OwnerToken).where(OwnerToken.owner_id == account.id))
+        session.execute(delete(ConstructorToken).where(ConstructorToken.user_id == account.id))
         session.execute(
             delete(MultiFactorAuthenticationMethod).where(
                 MultiFactorAuthenticationMethod.user_id == account.id

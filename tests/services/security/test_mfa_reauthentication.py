@@ -45,17 +45,22 @@ def test_verify_does_not_accept_the_active_method_as_a_pending_one(
 
 
 @pytest.mark.parametrize(
-    "credentials",
-    [{}, {"password": secrets.token_urlsafe(16)}, {"password": None}, {"password": 12345678}],
+    ("credentials", "status"),
+    [
+        ({}, 403),
+        ({"password": secrets.token_urlsafe(16)}, 403),
+        ({"password": None}, 403),
+        ({"password": 12345678}, 400),
+    ],
     ids=["no-password", "wrong-password", "null-password", "numeric-password"],
 )
-def test_disable_needs_the_password(make_auth_app, account, db_engine, credentials):
+def test_disable_needs_the_password(make_auth_app, account, db_engine, credentials, status):
     app = make_auth_app()
     session = log_in(app, account)
     secret = enrol_totp(app, session)
 
     app.post_json(
-        DISABLE, {"method_type": "totp", **credentials}, headers=bearer(session), status=403
+        DISABLE, {"method_type": "totp", **credentials}, headers=bearer(session), status=status
     )
 
     assert totp_methods(db_engine, account) == [(True, True, secret)]
