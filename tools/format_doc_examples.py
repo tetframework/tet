@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.8"
-# dependencies = ["ruff==0.4.4"]
+# requires-python = ">=3.10"
+# dependencies = ["ruff==0.9.3"]
 # ///
 """Format the Python ``code-block`` examples embedded in reStructuredText docs.
 
@@ -131,9 +131,7 @@ def process_text(text: str, path: Path):
             continue
 
         prefix = " " * body_indent
-        new_body = [
-            (prefix + fl) if fl else "" for fl in formatted.rstrip("\n").split("\n")
-        ]
+        new_body = [(prefix + fl) if fl else "" for fl in formatted.rstrip("\n").split("\n")]
         if new_body != body:
             formatted_count += 1
         out.extend(new_body)
@@ -178,9 +176,7 @@ def main() -> int:
 
     if args.check:
         if total_changed:
-            print(
-                f"\n{total_changed} example(s) in {changed_files} file(s) need formatting"
-            )
+            print(f"\n{total_changed} example(s) in {changed_files} file(s) need formatting")
             return 1
         print("all doc examples are formatted")
         return 0

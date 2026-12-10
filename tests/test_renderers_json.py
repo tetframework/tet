@@ -81,9 +81,7 @@ class TestAddJsonAdapter:
 
         add_json_adapter(pyramid_config, for_=CustomType, adapter=adapter)
 
-        mock_renderer.add_adapter.assert_called_once_with(
-            type_or_iface=CustomType, adapter=adapter
-        )
+        mock_renderer.add_adapter.assert_called_once_with(type_or_iface=CustomType, adapter=adapter)
 
     def test_add_json_adapter_custom_renderer(self, pyramid_config):
         """Test adding adapter to custom renderer."""
@@ -96,13 +94,9 @@ class TestAddJsonAdapter:
         def adapter(obj, req):
             return {"custom": True}
 
-        add_json_adapter(
-            pyramid_config, for_=CustomType, adapter=adapter, renderer="custom"
-        )
+        add_json_adapter(pyramid_config, for_=CustomType, adapter=adapter, renderer="custom")
 
-        mock_renderer.add_adapter.assert_called_once_with(
-            type_or_iface=CustomType, adapter=adapter
-        )
+        mock_renderer.add_adapter.assert_called_once_with(type_or_iface=CustomType, adapter=adapter)
 
 
 class TestConstructDefaultRenderer:
@@ -161,9 +155,7 @@ class TestConstructDefaultRenderer:
         mock_renderer = Mock()
         mock_factory.return_value = mock_renderer
 
-        renderer = construct_default_renderer(
-            renderer_factory=mock_factory, some_arg="value"
-        )
+        renderer = construct_default_renderer(renderer_factory=mock_factory, some_arg="value")
 
         mock_factory.assert_called_once_with(some_arg="value")
         assert renderer is mock_renderer

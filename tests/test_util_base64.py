@@ -97,9 +97,7 @@ class TestCrockfordBase32:
         """A str input is UTF-8 encoded, matching its bytes encoding."""
         assert CrockfordBase32.encode("hello") == CrockfordBase32.encode(b"hello")
         # Non-ASCII should round-trip through UTF-8.
-        assert (
-            CrockfordBase32.decode(CrockfordBase32.encode("héllo")) == "héllo".encode()
-        )
+        assert CrockfordBase32.decode(CrockfordBase32.encode("héllo")) == "héllo".encode()
 
     def test_no_padding(self):
         """Test that CrockfordBase32 doesn't use padding."""
@@ -152,9 +150,7 @@ class TestCrockfordBase32:
     def test_last_character_is_full_entropy(self, length):
         """The final kept character must carry full bits (whole alphabet)."""
         alphabet = set(CrockfordBase32.chars)
-        last_chars = {
-            CrockfordBase32.generate_characters(length)[-1] for _ in range(3000)
-        }
+        last_chars = {CrockfordBase32.generate_characters(length)[-1] for _ in range(3000)}
         assert last_chars == alphabet
 
     def test_chars_attribute(self):

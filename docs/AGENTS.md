@@ -12,8 +12,8 @@ Every example here and in `src/tet/` docstrings gets copied into applications.
 - Table names are singular (`post`, `user_account`); a model is named for one row (`Post`),
   never `MyModel` or `PostModel`.
 - PostgreSQL only, never SQLite. Database URLs and secrets come from environment variables.
-- Datetimes are timezone-aware: `DateTime(timezone=True)`, `datetime.now(timezone.utc)`.
-- UUID keys come from `uuid.uuid7()`, never `uuid4()`.
+- Datetimes are timezone-aware: `DateTime(timezone=True)`, `tet.util.clock.utc_now()`.
+- UUID keys come from `uuid.uuid7()` (Python 3.14+), never `uuid4()`.
 - Commands use `uv add` and `uv run`, never `pip install`.
 - Python code blocks must compile and be formatted: run `tools/format_doc_examples.py`.
   `tests/test_doc_examples.py` compile-checks them.

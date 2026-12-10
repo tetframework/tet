@@ -84,9 +84,7 @@ with ``require_csrf=False`` and call ``check_csrf_token``:
 
 
     class SecureViews(ServiceViews):
-        @view_config(
-            route_name="secure", request_method="POST", renderer="json", require_csrf=False
-        )
+        @view_config(route_name="secure", request_method="POST", renderer="json", require_csrf=False)
         def secure(self):
             try:
                 check_csrf_token(self.request)
@@ -122,10 +120,7 @@ Creating an Authorization Policy
             if permission == "edit":
                 # Context-specific authorization
                 if hasattr(context, "owner_id"):
-                    return (
-                        f"user:{context.owner_id}" in principals
-                        or "group:admin" in principals
-                    )
+                    return f"user:{context.owner_id}" in principals or "group:admin" in principals
 
             if permission == "view":
                 # Public content
@@ -162,9 +157,7 @@ Registering the Authorization Policy
     from tet.config import application_factory
 
 
-    @application_factory(
-        included_features=["services", "security.csrf", "security.authorization"]
-    )
+    @application_factory(included_features=["services", "security.csrf", "security.authorization"])
     def main(config):
         # Register your policy
         config.set_authorization_policy(MyAuthorizationPolicy())
@@ -525,9 +518,7 @@ Simple Rate Limiting
                 # Clean old entries
                 cutoff = current_time - window
                 request_counts[client_ip] = [
-                    timestamp
-                    for timestamp in request_counts.get(client_ip, [])
-                    if timestamp > cutoff
+                    timestamp for timestamp in request_counts.get(client_ip, []) if timestamp > cutoff
                 ]
 
                 # Check rate limit
@@ -589,9 +580,7 @@ Security Headers Middleware
     @application_factory(included_features=["services"])
     def main(config):
         # Add security headers tween
-        config.add_tween(
-            "myapp.security_headers_tween_factory", under="pyramid_tm.tm_tween_factory"
-        )
+        config.add_tween("myapp.security_headers_tween_factory", under="pyramid_tm.tm_tween_factory")
         config.scan_services("myapp.services")
         config.scan()
 

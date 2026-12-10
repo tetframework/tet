@@ -12,6 +12,20 @@ jobs:
   test:
     name: Test before release
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+        env:
+          POSTGRES_USER: test_tet
+          POSTGRES_PASSWORD: test_tet
+          POSTGRES_DB: test_tet
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      # Throwaway database of the service container above
+      TET_TEST_DB_URL: postgresql+psycopg2://test_tet:test_tet@localhost:5432/test_tet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

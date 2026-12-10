@@ -4,24 +4,29 @@ Testing
 
 Tet applications and the Tet framework itself are tested with `pytest
 <https://docs.pytest.org/>`_. This chapter documents the test layout actually
-used in this project (Tet 0.5.0, Python 3.8+), the fixtures that ship in
-``tests/conftest.py``, and practical patterns for testing your own Tet
-applications.
+used in this project (Python 3.10+), the fixtures of Tet's own suite, and
+practical patterns for testing your own Tet applications.
 
 Running the Tests
 =================
 
 Install Tet together with its test dependencies from the committed
-``uv.lock`` and run ``pytest``::
+``uv.lock``, point ``TET_TEST_DB_URL`` at an empty PostgreSQL database, and
+run ``pytest``::
 
-    # Test dependencies only (pytest, pytest-cov)
+    # Test dependencies (the security extra, pytest, pytest-cov, WebTest, ...)
     uv sync --locked --extra test
 
-    # Full development toolchain (pytest, pytest-cov, black, ruff, mypy)
+    # Full development toolchain (the test dependencies plus ruff and mypy)
     uv sync --locked --extra dev
 
+    export TET_TEST_DB_URL=postgresql+psycopg2://test_tet:PASSWORD@localhost:5432/test_tet
+
     # Run the whole suite
-    uv run --locked pytest
+    uv run --locked --extra test pytest
+
+Tests that need the database fail with a clear message when
+``TET_TEST_DB_URL`` is not set; the others still run.
 
 The project configures pytest in ``pyproject.toml`` under
 ``[tool.pytest.ini_options]``. The relevant settings are::
@@ -29,6 +34,8 @@ The project configures pytest in ``pyproject.toml`` under
     [tool.pytest.ini_options]
     testpaths = ["tests"]
     python_files = ["test_*.py", "*_test.py"]
+    # The tests import shared models and helpers as the "tests" package
+    pythonpath = ["."]
     addopts = "-ra -q --strict-markers"
     markers = [
         "slow: marks tests as slow (deselect with '-m \"not slow\"')",
@@ -65,11 +72,35 @@ and ``dev`` extras)::
 
     uv run --locked pytest --cov=tet --cov-report=term-missing
 
-Built-in Fixtures
-=================
+Fixtures of Tet's Own Suite
+===========================
 
-The shared ``tests/conftest.py`` provides a small set of fixtures used
-throughout the suite. They are all function-scoped.
+Tet's ``tests/conftest.py`` builds a real application on PostgreSQL with
+``tet.security`` included, using the models in ``tests/models/accounts.py``:
+
+``database_url``
+  The value of ``TET_TEST_DB_URL`` (session-scoped).
+
+``db_engine``
+  An engine for that database, with the tables created.
+
+``pyramid_config``
+  A Configurator with ``tet.sqlalchemy.simple``, ``pyramid_tm`` and
+  ``tet.security.authentication`` set up; its ``jwk_resolver`` returns a key
+  generated per test session (the ``jwt_signing_key`` fixture).
+
+``pyramid_app`` and ``pyramid_request``
+  The WSGI application, and a request bound to it.
+
+``db_session``
+  The request's ``Session``, inside the request's transaction.
+
+Fixtures for Application Tests
+==============================
+
+Unit tests of an application's views and services rarely need a database.
+These fixtures make a good start for the application's own
+``tests/conftest.py``; the examples below use them:
 
 ``pyramid_config``
   A real :class:`pyramid.config.Configurator` with ``config.begin()`` already
@@ -89,15 +120,9 @@ throughout the suite. They are all function-scoped.
   ``add``, ``commit``, ``rollback`` and ``flush`` attributes pre-created as
   mocks.
 
-``mock_model``
-  A :class:`unittest.mock.Mock` with ``__tablename__`` set to
-  ``"test_model"``.
-
-The actual definitions look like this:
-
 .. code-block:: python
 
-    # tests/conftest.py
+    # tests/conftest.py of your application
     from unittest.mock import Mock
 
     import pytest
@@ -136,12 +161,11 @@ Testing ``includeme`` Functions
 ===============================
 
 Most Tet modules expose an ``includeme(config)`` entry point. The
-``pyramid_config`` fixture makes these easy to exercise. For example, the CSRF
-module sets ``require_csrf=True``:
+``pyramid_config`` fixture above makes these easy to exercise. For example, the
+CSRF module sets ``require_csrf=True``:
 
 .. code-block:: python
 
-    # tests/test_security_csrf.py
     from unittest.mock import Mock
 
     from tet.security.csrf import includeme
@@ -318,7 +342,7 @@ The factory also converts :class:`sqlalchemy.orm.exc.MultipleResultsFound` and
 Testing with a Real Database
 ============================
 
-The built-in ``mock_db_session`` fixture is enough for unit tests that only
+The ``mock_db_session`` fixture above is enough for unit tests that only
 need to assert how a session is used. When you need real persistence, define
 your own SQLAlchemy fixtures in your application's ``conftest.py``. Test
 against PostgreSQL, never SQLite: point ``TEST_DATABASE_URL`` at a throwaway
@@ -437,19 +461,24 @@ Patch external calls at the point where they are used:
 Test Organization
 =================
 
-The Tet test suite keeps a flat ``tests/`` directory whose module names mirror
-the package layout, for example::
+The Tet test suite keeps its tests in ``tests/`` at the repository root, with
+module names that mirror the package layout, for example::
 
     tests/
-    ├── conftest.py                      # Shared fixtures
+    ├── conftest.py                      # Shared fixtures (PostgreSQL app)
+    ├── models/
+    │   └── accounts.py                  # Models the security tests use
+    ├── services/
+    │   └── security/
+    │       ├── conftest.py
+    │       ├── test_authentication.py   # tests src/tet/security/authentication.py
+    │       └── test_auth_events.py
+    ├── test_public_api.py               # every public name still importable
     ├── test_renderers_json.py
-    ├── test_security_authorization.py
     ├── test_security_csrf.py
     ├── test_sqlalchemy_factory.py
-    ├── test_util_base64.py
-    ├── test_util_collections.py
-    ├── test_util_crypt.py
-    └── test_util_json.py
+    ├── test_util_clock.py
+    └── test_util_crypt.py
 
 Tests are grouped into classes (``class TestSomething:``) with descriptive
 method names. Because ``python_files`` is ``["test_*.py", "*_test.py"]``, both
@@ -479,8 +508,6 @@ Python versions are exact, and the database image has a tag and a digest:
         strategy:
           matrix:
             python-version:
-              - "3.8.20"
-              - "3.9.25"
               - "3.10.22"
               - "3.11.18"
               - "3.12.16"
@@ -516,9 +543,9 @@ Python versions are exact, and the database image has a tag and a digest:
 Best Practices
 ==============
 
-**Reuse the built-in fixtures**
-  Prefer ``pyramid_config``, ``pyramid_request`` and ``mock_db_session`` over
-  re-creating equivalents in every test module.
+**Share fixtures through conftest.py**
+  Define ``pyramid_config``, ``pyramid_request`` and ``mock_db_session`` once
+  in ``conftest.py`` rather than in every test module.
 
 **Respect strict markers**
   Only ``slow`` and ``integration`` are declared. With ``--strict-markers`` an

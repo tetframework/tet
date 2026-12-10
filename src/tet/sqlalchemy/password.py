@@ -30,8 +30,8 @@ Using the password property::
         print("Password correct!")
 """
 
-from sqlalchemy import Unicode
-from sqlalchemy.orm import declared_attr, mapped_column, synonym
+import sqlalchemy as sa
+from sqlalchemy import orm as orm
 
 from ..util.crypt import crypt, verify
 
@@ -49,7 +49,7 @@ class UserPasswordMixin:
     # not a dataclass: SQLAlchemy 2.1 refuses to map such a model, and 2.0 made
     # the hash a required constructor argument.  Unannotated, the column is
     # mapped all the same and stays out of ``__init__()`` and ``repr()``.
-    _password = mapped_column("password", Unicode, nullable=True)
+    _password = orm.mapped_column("password", sa.Unicode, nullable=True)
 
     def _set_password(self, password):
         self._password = crypt(password)
@@ -70,9 +70,7 @@ class UserPasswordMixin:
 
         return verify(password, self._password)
 
-    @declared_attr
+    @orm.declared_attr
     def password(cls):
         """Password property that hashes on set and returns hash on get."""
-        return synonym(
-            "_password", descriptor=property(cls._get_password, cls._set_password)
-        )
+        return orm.synonym("_password", descriptor=property(cls._get_password, cls._set_password))

@@ -5,6 +5,8 @@ import os
 import re
 import sys
 
+from docutils import nodes, utils
+
 # Make the package importable for autodoc (src layout)
 sys.path.insert(0, os.path.abspath("../src"))
 
@@ -63,14 +65,27 @@ autodoc_default_options = {
 
 
 def autodoc_skip_member(app, what, name, obj, skip, options):
-    """Skip deprecated TetAppFactory class."""
-    if name == "TetAppFactory":
+    """Skip the deprecated TetAppFactory and ``autowired()`` dependencies.
+
+    ``autowired()`` returns a ``pyramid_di.reify_attr``, a non-data descriptor
+    wrapping a function. Sphinx documents it as a method and warns that it has
+    no signature, so leave the injected dependencies out of the API docs.
+    """
+    from pyramid_di import reify_attr
+
+    if name == "TetAppFactory" or isinstance(obj, reify_attr):
         return True
     return skip
 
 
+def app_role(name, rawtext, text, lineno, inliner, options=None, content=None):
+    """Render ``:app:`Pyramid``` in docstrings inherited from Pyramid as text."""
+    return [nodes.inline(rawtext, utils.unescape(text))], []
+
+
 def setup(app):
     app.connect("autodoc-skip-member", autodoc_skip_member)
+    app.add_role("app", app_role)
 
 
 # -- Options for HTML output ----------------------------------------------

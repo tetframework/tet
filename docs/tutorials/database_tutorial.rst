@@ -34,8 +34,6 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
 
     # myapp/models.py
     from datetime import datetime, timezone
-    from typing import List, Optional
-
     from sqlalchemy import Column, DateTime, ForeignKey, MetaData, String, Table, Text
     from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
     from tet.sqlalchemy.password import UserPasswordMixin
@@ -64,13 +62,11 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
         id: Mapped[int] = mapped_column(primary_key=True)
         username: Mapped[str] = mapped_column(String(50), unique=True)
         email: Mapped[str] = mapped_column(String(100), unique=True)
-        created_at: Mapped[datetime] = mapped_column(
-            DateTime(timezone=True), default=utc_now
-        )
+        created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
         is_active: Mapped[bool] = mapped_column(default=True)
 
         # Relationships
-        posts: Mapped[List["Post"]] = relationship(back_populates="author")
+        posts: Mapped[list["Post"]] = relationship(back_populates="author")
 
         def __json__(self, request):
             """JSON serialization for Tet's renderer."""
@@ -89,17 +85,15 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
         id: Mapped[int] = mapped_column(primary_key=True)
         title: Mapped[str] = mapped_column(String(200))
         slug: Mapped[str] = mapped_column(String(200), unique=True)
-        content: Mapped[Optional[str]] = mapped_column(Text)
+        content: Mapped[str | None] = mapped_column(Text)
         author_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
-        created_at: Mapped[datetime] = mapped_column(
-            DateTime(timezone=True), default=utc_now
-        )
+        created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
         is_published: Mapped[bool] = mapped_column(default=False)
 
         # Relationships
         author: Mapped[UserAccount] = relationship(back_populates="posts")
-        comments: Mapped[List["Comment"]] = relationship(back_populates="post")
-        tags: Mapped[List["Tag"]] = relationship(secondary=post_tag)
+        comments: Mapped[list["Comment"]] = relationship(back_populates="post")
+        tags: Mapped[list["Tag"]] = relationship(secondary=post_tag)
 
         def __json__(self, request):
             return {
@@ -120,9 +114,7 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
         post_id: Mapped[int] = mapped_column(ForeignKey("post.id"))
         author_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
         body: Mapped[str] = mapped_column(Text)
-        created_at: Mapped[datetime] = mapped_column(
-            DateTime(timezone=True), default=utc_now
-        )
+        created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
         post: Mapped[Post] = relationship(back_populates="comments")
 
@@ -134,9 +126,7 @@ is; ``user`` is a reserved word in PostgreSQL, hence ``user_account``.
         name: Mapped[str] = mapped_column(String(50), unique=True)
 
 ``Column`` appears only in the ``post_tag`` association table, which is a plain
-``Table`` rather than a mapped class. ``typing.List`` and ``Optional`` keep the
-annotations valid on Python 3.8; on newer Pythons ``list["Post"]`` and
-``str | None`` work as well.
+``Table`` rather than a mapped class.
 
 Database Engine Setup
 ---------------------
@@ -196,9 +186,7 @@ Tet's SQLAlchemy Integration
 
         # The CSRF check of security.csrf keeps its token in the session
         config.set_session_factory(
-            SignedCookieSessionFactory(
-                os.environ["SESSION_SECRET"], httponly=True, secure=True
-            )
+            SignedCookieSessionFactory(os.environ["SESSION_SECRET"], httponly=True, secure=True)
         )
 
         # Routes
@@ -270,9 +258,7 @@ Basic Root Factory
                 raise KeyError(item) from None
 
             session = self.request.find_service(Session)
-            return session.scalars(
-                select(UserAccount).where(UserAccount.id == user_id)
-            ).one()
+            return session.scalars(select(UserAccount).where(UserAccount.id == user_id)).one()
 
 
     class PostRootFactory(SQLARootFactory):
@@ -389,9 +375,7 @@ User Management Services
             if search:
                 query = query.where(UserAccount.username.ilike(f"%{search}%"))
 
-            total = self.db_session.scalar(
-                select(func.count()).select_from(query.subquery())
-            )
+            total = self.db_session.scalar(select(func.count()).select_from(query.subquery()))
             users = self.db_session.scalars(
                 query.order_by(UserAccount.id).offset((page - 1) * per_page).limit(per_page)
             ).all()
@@ -877,17 +861,13 @@ test only checks the translation between HTTP and the service:
     def test_create_user(db_session, make_service):
         users = make_service(UserAccountService)
 
-        user = users.create(
-            username="newuser", email="new@example.com", password="password123"
-        )
+        user = users.create(username="newuser", email="new@example.com", password="password123")
 
         assert user.username == "newuser"
         assert user.validate_password("password123")
 
         # Verify in database
-        found = db_session.scalars(
-            select(UserAccount).where(UserAccount.username == "newuser")
-        ).first()
+        found = db_session.scalars(select(UserAccount).where(UserAccount.username == "newuser")).first()
         assert found is not None
         assert found.email == "new@example.com"
 
@@ -909,12 +889,8 @@ test only checks the translation between HTTP and the service:
 
     def test_user_posts(db_session, make_service, sample_user):
         # Create test posts
-        post1 = Post(
-            title="Post 1", slug="post-1", author_id=sample_user.id, is_published=True
-        )
-        post2 = Post(
-            title="Post 2", slug="post-2", author_id=sample_user.id, is_published=False
-        )
+        post1 = Post(title="Post 1", slug="post-1", author_id=sample_user.id, is_published=True)
+        post2 = Post(title="Post 2", slug="post-2", author_id=sample_user.id, is_published=False)
         db_session.add_all([post1, post2])
         db_session.flush()
 

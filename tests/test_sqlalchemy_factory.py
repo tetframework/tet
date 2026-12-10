@@ -50,9 +50,7 @@ class TestSQLARootFactory:
         factory = SQLARootFactory(pyramid_request)
 
         # Mock supplier to raise MultipleResultsFound
-        factory.supplier = Mock(
-            side_effect=MultipleResultsFound("Multiple results found")
-        )
+        factory.supplier = Mock(side_effect=MultipleResultsFound("Multiple results found"))
 
         with pytest.raises(KeyError) as exc_info:
             _ = factory["duplicate_id"]

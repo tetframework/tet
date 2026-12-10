@@ -34,8 +34,6 @@ In Tonnikala templates::
     <p>${ngettext("1 item", "{n} items", count, mapping={"n": count})}</p>
 """
 
-import sys
-
 from pyramid.config import Configurator
 from pyramid.i18n import TranslationStringFactory, get_localizer
 from pyramid.threadlocal import get_current_request
@@ -76,9 +74,7 @@ def configure_i18n(config: Configurator, default_domain: str):
     def translate(request):
         localizer = request.localizer
 
-        def auto_translate(
-            string, *, domain=default_domain, mapping=None, context=None
-        ):
+        def auto_translate(string, *, domain=default_domain, mapping=None, context=None):
             if isinstance(string, str):
                 string = tsf(string, context=context)
 
@@ -95,9 +91,7 @@ def configure_i18n(config: Configurator, default_domain: str):
             if isinstance(singular, str):
                 singular = tsf(singular, context=context)
 
-            return localizer.pluralize(
-                singular, plural, n, domain=domain, mapping=mapping
-            )
+            return localizer.pluralize(singular, plural, n, domain=domain, mapping=mapping)
 
         return auto_pluralize
 
@@ -112,7 +106,5 @@ def includeme(config: Configurator):
 
     Uses ``default_i18n_domain`` setting or the package name as the domain.
     """
-    default_domain = config.get_settings().get(
-        "default_i18n_domain", config.package.__name__
-    )
+    default_domain = config.get_settings().get("default_i18n_domain", config.package.__name__)
     configure_i18n(config, default_domain)

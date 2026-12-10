@@ -1,7 +1,7 @@
 repos:
   # Python formatting and linting
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: f8a3f8c471fb698229face5ed7640a64900b781e  # frozen: v0.4.4
+    rev: 36b36942c52d8ce8ae6314461f2d86b1fda158e3  # frozen: v0.9.3
     hooks:
       - id: ruff
         args: [--fix]
