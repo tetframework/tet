@@ -115,6 +115,41 @@ Mark both `UNLOGGED`: they hold ephemeral data that is safe to lose on a crash,
 and keeping them out of the write-ahead log avoids WAL writes on the hot login
 path.
 
+#### Any declarative base, any constructor
+
+The mixins do not depend on how you declare your models.
+
+**Dataclass models.**  The mixins work unchanged on a base with
+`MappedAsDataclass`:
+
+```python
+class Base(MappedAsDataclass, DeclarativeBase):
+    metadata = MetaData(naming_convention=DEFAULT_NAMING_CONVENTION)
+
+
+class Token(TokenMixin, Base):
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_account.id"))
+```
+
+A mixin's columns are mapped, but they are not dataclass fields.  They are not
+arguments of the generated `__init__()`, and they are not in `repr()`: a token
+hash or a TOTP secret does not end up in a log line with the object.  `==`
+does not compare them either, so two tokens of one user compare equal.  To
+make a column a field, declare it again in your model, for example
+`id: Mapped[int] = mapped_column(primary_key=True, init=False)`.
+
+**Constructors.**  Tet does not call the constructor of your models.  It
+creates the token, MFA method and replay-state rows with `INSERT ... RETURNING`
+(`tet.security.models.insert_row()`), so a model may be a dataclass with
+required fields or have an `__init__()` of its own.  Two things follow:
+
+- A column you add to one of these models must be nullable or have a default
+  (`default=` or `server_default=`): Tet does not know to fill it.
+- The insert does not go through the unit of work.  For the rows Tet creates,
+  the model's `@validates` methods and the `before_flush`, `before_insert` and
+  `after_insert` events do not run.  To react to a login or a new MFA method,
+  subscribe to the [events](#events).
+
 ### 2. Write a login callback
 
 The login callback is where *your* authentication logic lives.  Tet calls it

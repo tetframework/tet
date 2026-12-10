@@ -114,6 +114,18 @@ Unreleased
       callbacks: the login view answers the ``HTTPBadRequest`` a callback
       raises, and a JSON decoding error from it, with 400 and an
       ``AuthnLoginFail`` event.
+    * ``tet.security`` (not yet released): the model mixins work on any
+      declarative base. On a ``MappedAsDataclass`` base SQLAlchemy 2.1 refused
+      to map them, and 2.0 made their columns constructor arguments. The
+      columns are now declared without ``Mapped[...]`` annotations: on a
+      dataclass model they are not fields, so not constructor arguments and
+      not in ``repr()``. The generated tables are unchanged. The services no
+      longer call the constructor of the token, MFA method and replay-state
+      models, which may now be dataclasses or have an ``__init__()`` of their
+      own: rows are created with ``INSERT ... RETURNING`` through the new
+      ``tet.security.models.insert_row()``. ``@validates`` methods and the
+      ``before_flush``, ``before_insert`` and ``after_insert`` events of
+      these models no longer run for the rows Tet creates.
     * New ``tet.util.clock.utc_now()`` returns the current time as an aware
       UTC datetime; ``tet.security`` uses it for every timestamp.
     * Development: the test suite needs PostgreSQL at ``TET_TEST_DB_URL``;
