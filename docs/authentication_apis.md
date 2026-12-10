@@ -1,6 +1,23 @@
 
 # Authentication Feature APIs
 
+## Malformed requests
+
+Every route that takes a payload answers `400` with a JSON `message` when it
+cannot read it:
+
+- the body is empty, is not UTF-8, is not JSON, or is JSON but not an object;
+- a required field is missing or `null`;
+- a field holds something other than a string (a TOTP code may be a number).
+
+Nothing is checked and nothing is changed by such a request.  `/token/refresh`
+and `/logout` are the exception: their body is optional, so one that cannot be
+read is treated as absent, and the answer is the `401` of a request without a
+refresh token.
+
+A missing `password` on `/mfa/app/disable` (`403`) and on
+`/users/me/tokens/others` (`401`) is answered like a wrong one.
+
 ## 🔑 Auth Routes
 
 ### **Login**
@@ -144,6 +161,10 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
   "message": "<i18n translationKey for generic error message>"
 }
 ```
+A `401` for a refresh cookie that is not a valid token also deletes the cookie:
+```
+Set-Cookie: refresh-token=; Max-Age=0; Path=/api/auth/; expires="datetime"
+```
 
 ---
 
@@ -152,14 +173,15 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 #### `POST /logout`
 _Invalidate session or refresh tokens._
 
-- **Permissions:** Authenticated user — requires the access token (to identify
-  the user) **and** the refresh-token cookie (to find the token to revoke).
+- **Permissions:** The refresh token of the session to end, in the cookie or,
+  for clients without cookies, as `refresh_token` in the JSON body. The access
+  token is not needed: logging out works after it has expired.
+- Without a valid refresh token: `401`, or `403` if the request carries a valid
+  access token. A refresh cookie that is not a valid token is deleted.
 
 ### Request:
 **Headers:**
 ```
-Authorization: Bearer <access_token>
-
 Cookie:refresh-token={project_prefix}{hex-encoded token}; Max-Age={seconds}; Path=/api/auth/;
 expires=”datetime”; secure; HttpOnly; SameSite=Strict
 ```
@@ -188,9 +210,13 @@ Set-Cookie: refresh-token=; Max-Age=0; Path=/api/auth/; expires="datetime"
 ### **Change Password**
 
 #### `POST /users/me/password`
-_Change password for authenticated user._
+_Change password for authenticated user, and end the user's other sessions._
 
 - **Permissions:** Authenticated user
+- The user's other refresh tokens are deleted with the change. The session of
+  the refresh-token cookie is spared; without a valid cookie every refresh
+  token of the user is deleted.
+- An error response means nothing changed: neither the password nor any token.
 
 ### Request:
 
@@ -230,6 +256,8 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 _Revoke all refresh tokens except the current session’s._
 
 - **Permissions:** Authenticated user
+- The current session is the one of the refresh-token cookie. Without a valid
+  cookie every refresh token of the user is deleted.
 
 ### Request:
 **Headers:**
@@ -269,6 +297,9 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 _Retrieve QR code and secret for TOTP setup._
 
 - **Permissions:** Authenticated user
+- Answers `409 Conflict` while the user has an active TOTP method: disable it
+  first. Repeating the call before the method is verified replaces the pending
+  secret.
 
 ### Request:
 **Headers:**
@@ -376,7 +407,8 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 #### `POST /mfa/app/disable`
 _Disable the current MFA method._
 
-- **Permissions:** Authenticated user
+- **Permissions:** Authenticated user, and the user's password in the payload.
+  A missing or wrong password is answered with `403`.
 
 ### Request:
 **Headers:**
@@ -390,7 +422,8 @@ expires=”datetime”; secure; HttpOnly; SameSite=Strict
 **Payload:**
 ```json
 {
-  "method_type": "totp"
+  "method_type": "totp",
+  "password": "<user password>"
 }
 ```
 ### Return:

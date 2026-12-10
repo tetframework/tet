@@ -1143,7 +1143,7 @@ def test_mfa_disable_method(pyramid_test_app, capture_token, pyramid_request, cl
     # Disable TOTP
     disable_resp = pyramid_test_app.post(
         "/api/v1/auth/mfa/app/disable",
-        params=json.dumps({"method_type": "totp"}),
+        params=json.dumps({"method_type": "totp", "password": "1234@abcd"}),
         headers=auth_headers,
         content_type="application/json",
         status=200,
@@ -1298,15 +1298,19 @@ def test_handle_totp_verify_generic_exception(mfa_service, db_session):
 
 
 def test_handle_totp_setup_generic_exception(mfa_service, db_session):
-    """Generic exception in handle_totp_setup should return error dict."""
+    """Generic exception in handle_totp_setup should raise, so that nothing is committed."""
     user = create_user(db_session)
     _cleanup_mfa_methods(db_session, user.id)
 
-    with patch.object(
-        TetMultiFactorAuthenticationService, "_create_totp_data", side_effect=RuntimeError("fail")
+    with (
+        patch.object(
+            TetMultiFactorAuthenticationService,
+            "_create_totp_data",
+            side_effect=RuntimeError("fail"),
+        ),
+        pytest.raises(HTTPInternalServerError),
     ):
-        result = mfa_service.handle_totp_setup(user=user, project_prefix="tet")
-    assert result["success"] is False
+        mfa_service.handle_totp_setup(user=user, project_prefix="tet")
 
 
 # --- View error path tests ---
@@ -1560,7 +1564,7 @@ def test_disable_mfa_generic_exception(pyramid_test_app, capture_token, pyramid_
     ):
         response = pyramid_test_app.post(
             "/api/v1/auth/mfa/app/disable",
-            params=json.dumps({"method_type": "totp"}),
+            params=json.dumps({"method_type": "totp", "password": "1234@abcd"}),
             headers={ACCESS_TOKEN_HEADER_NAME: f"Bearer {access_token}"},
             content_type="application/json",
             status=403,
@@ -1620,29 +1624,6 @@ def test_generate_mfa_totp_exception(pyramid_test_app, capture_token, pyramid_re
 # --- views.py: additional coverage ---
 
 
-def test_logout_user_not_found_returns_401(pyramid_test_app, capture_token, pyramid_request):
-    """Logout with valid token but user not found in DB should return 401."""
-    login_resp = pyramid_test_app.post(
-        LOGIN_ENDPOINT,
-        params=json.dumps({"user_identity": "exampple2@invalid.invalid", "password": "1234@abcd"}),
-        content_type="application/json",
-        status=200,
-    )
-    access_token = login_resp.json["access_token"]
-    refresh_token = login_resp.json["refresh_token"]
-    _set_refresh_cookie(pyramid_test_app, refresh_token)
-
-    with patch.object(TetAuthService, "get_current_user", return_value=None):
-        response = pyramid_test_app.post(
-            "/api/v1/auth/logout",
-            headers={ACCESS_TOKEN_HEADER_NAME: f"Bearer {access_token}"},
-            content_type="application/json",
-            status=401,
-            expect_errors=True,
-        )
-    assert response.status_code == 401
-
-
 def test_disable_mfa_http_exception(pyramid_test_app, capture_token, pyramid_request, clean_mfa):
     """HTTPException in disable_mfa should fire audit event and return error."""
     login_resp = pyramid_test_app.post(
@@ -1658,7 +1639,7 @@ def test_disable_mfa_http_exception(pyramid_test_app, capture_token, pyramid_req
     ):
         response = pyramid_test_app.post(
             "/api/v1/auth/mfa/app/disable",
-            params=json.dumps({"method_type": "totp"}),
+            params=json.dumps({"method_type": "totp", "password": "1234@abcd"}),
             headers={ACCESS_TOKEN_HEADER_NAME: f"Bearer {access_token}"},
             content_type="application/json",
             status=403,

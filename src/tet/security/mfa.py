@@ -10,6 +10,7 @@ import qrcode.image.svg
 from pyramid.httpexceptions import (
     HTTPForbidden,
     HTTPBadRequest,
+    HTTPConflict,
     HTTPException,
     HTTPInternalServerError,
 )
@@ -24,6 +25,7 @@ from tet.security.config import (
     TOTPData,
     MultiFactorAuthMethodType,
 )
+from tet.security.models import insert_row
 from tet.security.tokens import TetTokenService
 from tet.security.auth import TetAuthService
 
@@ -51,12 +53,13 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         """
         Create a new multifactor authentication method for a user.
         """
-        new_mfa_method = self.tet_multi_factor_auth_method_model(
-            method_type=method_type, user_id=user_id, data=data
+        return insert_row(
+            self.session,
+            self.tet_multi_factor_auth_method_model,
+            method_type=method_type,
+            user_id=user_id,
+            data=data,
         )
-        self.session.add(new_mfa_method)
-        self.session.flush()
-        return new_mfa_method
 
     def disable_method(self, user_id: tp.Any, method_type: MultiFactorAuthMethodType):
         """
@@ -82,20 +85,25 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         *,
         user_id: tp.Any,
         method_type: MultiFactorAuthMethodType,
-        is_active: bool = True,
-        verified: bool = True,
+        is_active: bool | None = True,
+        verified: bool | None = True,
         for_update: bool = False,
     ):
         """
         Retrieve a multifactor authentication method for a user.
+
+        ``is_active`` and ``verified`` each filter on the given value;
+        ``None`` accepts both.  ``False`` is a filter too: the pending method
+        of a setup is ``is_active=False, verified=False``, and must never
+        match the method that is in use.
         """
         conditions = [
             self.tet_multi_factor_auth_method_model.user_id == user_id,
             self.tet_multi_factor_auth_method_model.method_type == method_type,
         ]
-        if is_active:
+        if is_active is not None:
             conditions.append(self.tet_multi_factor_auth_method_model.is_active == is_active)
-        if verified:
+        if verified is not None:
             conditions.append(self.tet_multi_factor_auth_method_model.verified == verified)
         stmt = select(self.tet_multi_factor_auth_method_model).where(*conditions)
         if for_update:
@@ -174,8 +182,7 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
             select(model).where(model.user_id == user_id).with_for_update()
         ).one_or_none()
         if state is None:
-            self.session.add(model(user_id=user_id, last_used_time_step=time_step))
-            self.session.flush()
+            insert_row(self.session, model, user_id=user_id, last_used_time_step=time_step)
             return
 
         if time_step <= state.last_used_time_step:
@@ -189,7 +196,15 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         user_id: tp.Any,
         totp_token: str = None,
         cookie_attributes: CookieAttributes = None,
+        named_identity: tp.Optional[str] = None,
     ) -> dict[str, tp.Any]:
+        """Check the TOTP code of a login and issue the tokens.
+
+        ``named_identity`` is the identity the login callback returned.  It is
+        what the ``AuthnLoginSuccess`` event carries; without it the event
+        carries the ``user_id``.  It is never read from the request body: the
+        body is the client's, and its field names are the application's.
+        """
         replay_protection = self.totp_replay_state_model is not None
         # When replay protection is on, lock the method row for the transaction
         # so two concurrent logins cannot both accept the same time-step.
@@ -232,7 +247,7 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         self.registry.notify(
             security_events.AuthnLoginSuccess(
                 request=self.request,
-                named_identity=self.request.json_body.get("user_identity", user_id),
+                named_identity=user_id if named_identity is None else named_identity,
             )
         )
         return {"success": is_valid, "access_token": access_token, "refresh_token": refresh_token}
@@ -260,7 +275,19 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         return base64.b64encode(buffer.getvalue()).decode("utf-8")
 
     def handle_totp_setup(self, *, user: tp.Any, project_prefix: str) -> dict:
+        """Create or replace the user's *pending* TOTP method and return its secret.
+
+        A method that is in use is not replaced: that would let whoever holds
+        an access token swap the second factor.  It has to be disabled first,
+        which needs the password.
+        """
         try:
+            if self.get_method(user_id=user.id, method_type=MultiFactorAuthMethodType.TOTP):
+                raise HTTPConflict(
+                    json_body={
+                        "message": "A TOTP method is already active. Disable it first.",
+                    }
+                )
             data: TOTPData = self._create_totp_data(issuer=project_prefix)
             existing_method = self.get_method(
                 user_id=user.id,
@@ -286,6 +313,12 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
             mfa_secret = data.secret
             img_str = self.generate_qr_img(user=user, mfa_secret=mfa_secret, data=data)
             return {"secret": mfa_secret, "qr_code": f"data:image/svg+xml;base64,{img_str}"}
+        except HTTPException:
+            raise
         except Exception as e:
+            # Raised, not answered with success=False: a returned body commits,
+            # and the pending secret would be replaced by one nobody was shown.
             logger.exception(e)
-            return dict(success=False, message="Error generating TOTP method")
+            raise HTTPInternalServerError(
+                json_body={"message": "Error generating TOTP method"}
+            ) from e

@@ -29,7 +29,7 @@ class TokenAuthenticationPolicy(CallbackAuthenticationPolicy):
     def __init__(self):
         self.acl = ACLHelper()
 
-    def authenticated_userid(self, request: Request) -> tp.Optional[int]:
+    def authenticated_userid(self, request: Request) -> tp.Any:
         """This method of the policy should
         only return a value if the request has been successfully authenticated.
 
@@ -47,7 +47,7 @@ class TokenAuthenticationPolicy(CallbackAuthenticationPolicy):
             return None
 
         payload = token_service.verify_jwt(access_token)
-        return payload.get("user_id") if payload else None
+        return token_service.user_id_from_claim(payload.get("user_id")) if payload else None
 
     def permits(self, request, context, permission):
         principals = self.effective_principals(request)
