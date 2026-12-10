@@ -25,6 +25,7 @@ from tet.security.config import (
     TOTPData,
     MultiFactorAuthMethodType,
 )
+from tet.security.models import insert_row
 from tet.security.tokens import TetTokenService
 from tet.security.auth import TetAuthService
 
@@ -52,12 +53,13 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
         """
         Create a new multifactor authentication method for a user.
         """
-        new_mfa_method = self.tet_multi_factor_auth_method_model(
-            method_type=method_type, user_id=user_id, data=data
+        return insert_row(
+            self.session,
+            self.tet_multi_factor_auth_method_model,
+            method_type=method_type,
+            user_id=user_id,
+            data=data,
         )
-        self.session.add(new_mfa_method)
-        self.session.flush()
-        return new_mfa_method
 
     def disable_method(self, user_id: tp.Any, method_type: MultiFactorAuthMethodType):
         """
@@ -180,8 +182,7 @@ class TetMultiFactorAuthenticationService(RequestScopedBaseService):
             select(model).where(model.user_id == user_id).with_for_update()
         ).one_or_none()
         if state is None:
-            self.session.add(model(user_id=user_id, last_used_time_step=time_step))
-            self.session.flush()
+            insert_row(self.session, model, user_id=user_id, last_used_time_step=time_step)
             return
 
         if time_step <= state.last_used_time_step:
